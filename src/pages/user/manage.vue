@@ -10,9 +10,9 @@
 	const isEditingUserInfo = ref(false);
 	const isBanUser = ref(false);
 
-	const clearUid = ref<number | null>(null);
+	const clearTarget = ref<AdminClearUserInfoRequestDto | null>(null);
 	const enteredClearUid = ref("");
-	const confirmedClearUid = computed(() => enteredClearUid.value === String(clearUid.value) ? clearUid.value : null);
+	const isClearUidConfirmed = computed(() => clearTarget.value !== null && enteredClearUid.value === String(clearTarget.value.uid));
 	const banUid = ref<number | null>(null);
 	const enteredBanUid = ref("");
 	const confirmedBanUid = computed(() => enteredBanUid.value === String(banUid.value) ? banUid.value : null);
@@ -21,6 +21,7 @@
 	const currentSortOrder = ref<"ascend" | "descend" | false>("ascend");
 	const defaultEditUserInfoData = {
 		uid: -1,
+		uuid: "",
 		email: "",
 		userNickname: "",
 		username: "",
@@ -110,7 +111,7 @@
 					<NDropdown options={options} trigger="click" placement="bottom-end" onSelect={(key: string) => handleSelect(key, row)}>
 						<NButton strong secondary size="small" class="mie-2">{{ icon: <Icon name="moreHoriz" /> }}</NButton>
 					</NDropdown>
-					<NButton type="error" strong secondary size="small" class="mie-2" onClick={() => openClearUserInfoModal(row.uid)}>{{ icon: <Icon name="delete" /> }}</NButton>
+					<NButton type="error" strong secondary size="small" class="mie-2" onClick={() => openClearUserInfoModal(row)}>{{ icon: <Icon name="delete" /> }}</NButton>
 				</NSpace>
 			),
 		},
@@ -230,32 +231,38 @@
 	 * 清空用户信息
 	 */
 	async function clearUserInfo() {
-		if (confirmedClearUid.value === null) return;
+		const target = clearTarget.value;
+		if (!target || !isClearUidConfirmed.value || !isShowClearUserInfoModal.value || isClearingUserInfo.value) return;
 		isClearingUserInfo.value = true;
-		const clearUserInfoRequest: AdminClearUserInfoRequestDto = {
-			uid: confirmedClearUid.value,
-		};
-		const clearUserInfoResult = await adminClearUserInfo(clearUserInfoRequest);
-		if (clearUserInfoResult.success) {
-			closeClearUserInfoModal();
+		try {
+			const clearUserInfoResult = await adminClearUserInfo(target);
+			if (!clearUserInfoResult.success) {
+				message.error("清除用户信息失败");
+				return;
+			}
+			if (clearTarget.value === target) closeClearUserInfoModal();
 			message.success("清除用户信息成功");
 			await getUserInfo();
-		} else
-			message.error("清除用户信息失败");
-		isClearingUserInfo.value = false;
+		} catch {
+			message.error("清除请求失败，请刷新列表后核对结果");
+		} finally {
+			isClearingUserInfo.value = false;
+		}
 	}
 
 	/**
 	 * 编辑用户信息
 	 */
 	async function editUserInfo() {
+		if (!isShowEditUserInfoModal.value || isEditingUserInfo.value) return;
 		if (editUserInfoData.userNickname === "" || editUserInfoData.username === "") {
 			message.error("昵称和用户名不能为空");
-			isEditingUserInfo.value = false;
+			return;
 		}
 		isEditingUserInfo.value = true;
 		const editUserInfoRequest: AdminEditUserInfoRequestDto = {
 			uid: editUserInfoData.uid,
+			uuid: editUserInfoData.uuid,
 			userInfo: {
 				userNickname: editUserInfoData.userNickname,
 				username: editUserInfoData.username,
@@ -265,13 +272,18 @@
 				isUpdatedAfterReview: editUserInfoData.isUpdatedAfterReview,
 			},
 		};
-		const editUserInfoResult = await adminEditUserInfo(editUserInfoRequest);
-		if (editUserInfoResult.success) {
+		try {
+			const editUserInfoResult = await adminEditUserInfo(editUserInfoRequest);
+			if (!editUserInfoResult.success) {
+				message.error("修改用户信息失败");
+				return;
+			}
 			message.success("修改用户信息成功");
-			closeEditUserInfoModal();
+			if (editUserInfoData.uuid === editUserInfoRequest.uuid) closeEditUserInfoModal();
 			await getUserInfo();
-		} else {
-			message.error("修改用户信息失败");
+		} catch {
+			message.error("修改请求失败，请刷新列表后核对结果");
+		} finally {
 			isEditingUserInfo.value = false;
 		}
 	}
@@ -280,9 +292,13 @@
 	 * 刷新编辑用户信息
 	 */
 	function refreshEditUserInfo(row: NonNullable<UserList>[number]) {
-		if (!Number.isSafeInteger(row.uid) || row.uid < 0) return;
+		if (!Number.isSafeInteger(row.uid) || row.uid < 0 || typeof row.UUID !== "string" || !row.UUID.trim()) {
+			message.error("未能核对该用户的身份信息，请刷新列表");
+			return;
+		}
 		Object.assign(editUserInfoData, {
 			uid: row.uid,
+			uuid: row.UUID,
 			email: row.email,
 			userNickname: row.userNickname,
 			username: row.username,
@@ -296,11 +312,14 @@
 
 	/**
 	 * 打开清空用户信息的确认表单
-	 * @param uid 目标用户的公开 UID
+	 * @param row 选中的用户资料
 	 */
-	function openClearUserInfoModal(uid: number) {
-		if (!Number.isSafeInteger(uid) || uid < 0) return;
-		clearUid.value = uid;
+	function openClearUserInfoModal(row: NonNullable<UserList>[number]) {
+		if (!Number.isSafeInteger(row.uid) || row.uid < 0 || typeof row.UUID !== "string" || !row.UUID.trim()) {
+			message.error("未能核对该用户的身份信息，请刷新列表");
+			return;
+		}
+		clearTarget.value = { uid: row.uid, uuid: row.UUID };
 		enteredClearUid.value = "";
 		isShowClearUserInfoModal.value = true;
 	}
@@ -310,7 +329,7 @@
 	 */
 	function closeClearUserInfoModal() {
 		isShowClearUserInfoModal.value = false;
-		clearUid.value = null;
+		clearTarget.value = null;
 	}
 
 	/**
@@ -337,7 +356,6 @@
 	 */
 	function closeEditUserInfoModal() {
 		isShowEditUserInfoModal.value = false;
-		isEditingUserInfo.value = false;
 	}
 
 	onMounted(() => { getUserInfo(); });
@@ -489,13 +507,13 @@
 			:title="`确认要删除该用户信息吗？`"
 		>
 			<br />
-			<NFormItem :label="`请输入用户的 UID（${clearUid}）以确认删除`">
+			<NFormItem :label="`请输入用户的 UID（${clearTarget?.uid}）以确认删除`">
 				<NInput v-model:value="enteredClearUid" placeholder="用户 UID" />
 			</NFormItem>
 
 			<template #action>
 				<NButton @click="closeClearUserInfoModal">算了</NButton>
-				<NButton :disabled="confirmedClearUid === null" :loading="isClearingUserInfo" type="warning" :secondary="true" @click="clearUserInfo()">确认删除</NButton>
+				<NButton :disabled="!isClearUidConfirmed" :loading="isClearingUserInfo" type="warning" :secondary="true" @click="clearUserInfo()">确认删除</NButton>
 			</template>
 		</NModal>
 

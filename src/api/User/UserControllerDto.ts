@@ -813,6 +813,8 @@ export type AdminGetUserInfoResponseDto = {
 export type ApproveUserInfoRequestDto = {
 	/** 用户的公开 UID */
 	uid: number;
+	/** 同一目标账号的 UUID */
+	uuid: string;
 };
 
 /**
@@ -831,6 +833,8 @@ export type ApproveUserInfoResponseDto = {
 export type AdminClearUserInfoRequestDto = {
 	/** 用户的 UID */
 	uid: number;
+	/** 同一目标账号的 UUID */
+	uuid: string;
 };
 
 /**
@@ -849,6 +853,8 @@ export type AdminClearUserInfoResponseDto = {
 export type AdminEditUserInfoRequestDto = {
 	/** 用户的 UID */
 	uid: number;
+	/** 同一目标账号的 UUID */
+	uuid: string;
 	/** 编辑用户的信息 */
 	userInfo?: {
 		/** 用户名 */
