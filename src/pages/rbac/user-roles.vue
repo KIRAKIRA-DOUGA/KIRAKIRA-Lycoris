@@ -1,5 +1,6 @@
 <script setup lang="ts">
 	const dialog = useDialog();
+	const message = useMessage();
 
 	const isEnableEditUserRole = ref(false);
 	const isShowSubmitUserRolesModal = ref(false);
@@ -17,6 +18,7 @@
 
 	const userRolesFormModel = ref<{
 		uid?: number;
+		uuid?: string;
 		username?: string;
 		userNickname?: string;
 		userRoles?: string[];
@@ -30,15 +32,23 @@
 		userRolesFormModel.value = {};
 		if (uid === undefined || uid === null) return;
 
-		const { success, result } = await adminGetUserRolesController({ uid });
-		if (!success || inputUid.value !== uid || result?.uid !== uid) return;
-
-		userRolesFormModel.value = {
-			uid: result.uid,
-			username: result.username,
-			userNickname: result.userNickname,
-			userRoles: result.roles.map(role => role.roleName),
-		};
+		try {
+			const { success, result } = await adminGetUserRolesController({ uid });
+			if (inputUid.value !== uid) return;
+			if (!success || result?.uid !== uid || typeof result.uuid !== "string" || !result.uuid.trim()) {
+				message.error("未能核对该用户的身份信息，请重新查询");
+				return;
+			}
+			userRolesFormModel.value = {
+				uid: result.uid,
+				uuid: result.uuid,
+				username: result.username,
+				userNickname: result.userNickname,
+				userRoles: result.roles.map(role => role.roleName),
+			};
+		} catch {
+			if (inputUid.value === uid) message.error("查询用户身份失败，请重试");
+		}
 	}
 
 	/**
@@ -63,30 +73,34 @@
 	 * 管理员更新用户的身份
 	 */
 	async function adminUpdateUserRoles() {
-		const { uid, userRoles } = userRolesFormModel.value;
-		if (uid === undefined || !userRoles) return;
+		const { uid, uuid, userRoles } = userRolesFormModel.value;
+		if (isUpdatingUserRole.value || uid === undefined || !uuid || !userRoles) return;
 
 		isUpdatingUserRole.value = true;
 
 		const adminUpdateUserRoleRequest: AdminUpdateUserRoleRequestDto = {
 			uid,
+			uuid,
 			newRoles: userRoles,
 		};
 
-		const adminUpdateUserRolesResult = await adminUpdateUserRoleController(adminUpdateUserRoleRequest);
-
-		if (adminUpdateUserRolesResult.success) {
-			await adminFetchUserRole();
-			isEnableEditUserRole.value = false;
-			isShowSubmitUserRolesModal.value = false;
-		} else
-			dialog.error({
-				title: "管理员更新用户的身份失败",
-				content: adminUpdateUserRolesResult.message,
-				positiveText: "知道了",
-			});
-
-		isUpdatingUserRole.value = false;
+		try {
+			const adminUpdateUserRolesResult = await adminUpdateUserRoleController(adminUpdateUserRoleRequest);
+			if (adminUpdateUserRolesResult.success) {
+				isEnableEditUserRole.value = false;
+				isShowSubmitUserRolesModal.value = false;
+				await adminFetchUserRole();
+			} else
+				dialog.error({
+					title: "管理员更新用户的身份失败",
+					content: adminUpdateUserRolesResult.message,
+					positiveText: "知道了",
+				});
+		} catch {
+			message.error("更新用户身份请求失败，请重新查询该用户的身份");
+		} finally {
+			isUpdatingUserRole.value = false;
+		}
 	}
 
 	onMounted(fetchRbacRole);

@@ -148,20 +148,30 @@
 	 * 解封用户
 	 */
 	async function unbanUser() {
-		if (confirmedUnbanUid.value === null) return;
+		const uid = confirmedUnbanUid.value;
+		if (uid === null || !isShowUnbanUserModal.value || isUnbanUser.value) return;
 		isUnbanUser.value = true;
-		const unbanUserRequest: AdminUpdateUserRoleRequestDto = {
-			uid: confirmedUnbanUid.value,
-			newRoles: ["user"],
-		};
-		const unbanUserResult = await adminUpdateUserRoleController(unbanUserRequest);
-		if (unbanUserResult.success) {
-			closeUnbanUserModal();
-			message.success("解封用户成功");
+		try {
+			const { success, result } = await adminGetUserRolesController({ uid });
+			if (!isShowUnbanUserModal.value || confirmedUnbanUid.value !== uid) return;
+			if (!success || result?.uid !== uid || typeof result.uuid !== "string" || !result.uuid.trim()) {
+				message.error("未能核对该用户的身份信息，请重新确认解封");
+				return;
+			}
+
+			const unbanUserResult = await adminUpdateUserRoleController({ uid, uuid: result.uuid, newRoles: ["user"] });
+			if (!unbanUserResult.success) {
+				message.error(unbanUserResult.message || "解封用户失败");
+				return;
+			}
+			if (confirmedUnbanUid.value === uid) closeUnbanUserModal();
+			message.success(`已解封 UID ${uid} 的用户`);
 			await getUserInfo();
-		} else
-			message.error("解封用户失败");
-		isUnbanUser.value = false;
+		} catch {
+			message.error("解封请求失败，请刷新用户列表后确认结果");
+		} finally {
+			isUnbanUser.value = false;
+		}
 	}
 
 	/**
@@ -184,6 +194,7 @@
 	}
 
 	onMounted(() => { getUserInfo(); });
+	onBeforeUnmount(closeUnbanUserModal);
 </script>
 
 <template>

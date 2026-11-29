@@ -200,20 +200,30 @@
 	 * 封禁用户
 	 */
 	async function banUser() {
-		if (confirmedBanUid.value === null) return;
+		const uid = confirmedBanUid.value;
+		if (uid === null || !isShowBanUserModal.value || isBanUser.value) return;
 		isBanUser.value = true;
-		const banUserRequest: AdminUpdateUserRoleRequestDto = {
-			uid: confirmedBanUid.value,
-			newRoles: ["blocked"],
-		};
-		const banUserResult = await adminUpdateUserRoleController(banUserRequest);
-		if (banUserResult.success) {
-			closeBanUserModal();
-			message.success("封禁用户成功");
+		try {
+			const { success, result } = await adminGetUserRolesController({ uid });
+			if (!isShowBanUserModal.value || confirmedBanUid.value !== uid) return;
+			if (!success || result?.uid !== uid || typeof result.uuid !== "string" || !result.uuid.trim()) {
+				message.error("未能核对该用户的身份信息，请重新确认封禁");
+				return;
+			}
+
+			const banUserResult = await adminUpdateUserRoleController({ uid, uuid: result.uuid, newRoles: ["blocked"] });
+			if (!banUserResult.success) {
+				message.error(banUserResult.message || "封禁用户失败");
+				return;
+			}
+			if (confirmedBanUid.value === uid) closeBanUserModal();
+			message.success(`已封禁 UID ${uid} 的用户`);
 			await getUserInfo();
-		} else
-			message.error("封禁用户失败");
-		isBanUser.value = false;
+		} catch {
+			message.error("封禁请求失败，请刷新用户列表后确认结果");
+		} finally {
+			isBanUser.value = false;
+		}
 	}
 
 	/**
@@ -331,6 +341,7 @@
 	}
 
 	onMounted(() => { getUserInfo(); });
+	onBeforeUnmount(closeBanUserModal);
 </script>
 
 <template>
