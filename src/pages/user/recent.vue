@@ -33,10 +33,6 @@
 			sortOrder: currentSortKey.value === "uid" ? currentSortOrder.value : false,
 		},
 		{
-			title: "UUID",
-			key: "UUID",
-		},
-		{
 			title: "昵称",
 			key: "userNickname",
 			sorter: "default",
@@ -232,7 +228,7 @@
 						<NLi>再次点击可以切换“升序”及“降序”</NLi>
 						<NLi>默认以 UID 升序排列</NLi>
 					</NUl>
-					<NP>点击通过按钮可以通过用户信息，输入用户的 UUID 来确认通过<br />通过后，用户将恢复为普通用户</NP>
+					<NP>核对用户的 UID 和资料后，点击通过按钮完成审核。</NP>
 					<NP>点击清除按钮可以清除用户信息，输入用户的 UID 来确认清除<br />清除后，用户信息将被清除</NP>
 				</NCollapseItem>
 			</NCollapse>

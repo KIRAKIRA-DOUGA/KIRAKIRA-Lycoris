@@ -16,37 +16,29 @@
 	}));
 
 	const userRolesFormModel = ref<{
-		uid: number | undefined;
-		uuid: string | undefined;
-		username: string | undefined;
-		userNickname: string | undefined;
-		userRoles: string[] | undefined;
-	}>({
-		uid: undefined,
-		uuid: undefined,
-		username: undefined,
-		userNickname: undefined,
-		userRoles: undefined,
-	});
+		uid?: number;
+		username?: string;
+		userNickname?: string;
+		userRoles?: string[];
+	}>({});
 
 	/**
 	 * 通过 UID 获取一个用户的身份
 	 */
 	async function adminFetchUserRole() {
-		if (inputUid.value === undefined || inputUid.value === null) return;
+		const uid = inputUid.value;
+		userRolesFormModel.value = {};
+		if (uid === undefined || uid === null) return;
 
-		const adminGetUserRolesByUidRequest: AdminGetUserRolesByUidRequestDto = {
-			uid: inputUid.value ?? 0,
+		const { success, result } = await adminGetUserRolesController({ uid });
+		if (!success || inputUid.value !== uid || result?.uid !== uid) return;
+
+		userRolesFormModel.value = {
+			uid: result.uid,
+			username: result.username,
+			userNickname: result.userNickname,
+			userRoles: result.roles.map(role => role.roleName),
 		};
-		const userRolesResult = await adminGetUserRolesController(adminGetUserRolesByUidRequest);
-		if (userRolesResult.success)
-			userRolesFormModel.value = {
-				uid: userRolesResult.result?.uid,
-				uuid: userRolesResult.result?.uuid,
-				username: userRolesResult.result?.username,
-				userNickname: userRolesResult.result?.userNickname,
-				userRoles: userRolesResult.result?.roles.map(role => role.roleName),
-			};
 	}
 
 	/**
@@ -71,14 +63,14 @@
 	 * 管理员更新用户的身份
 	 */
 	async function adminUpdateUserRoles() {
-		if (!userRolesFormModel.value.uuid || !userRolesFormModel.value.userRoles) return;
+		const { uid, userRoles } = userRolesFormModel.value;
+		if (uid === undefined || !userRoles) return;
 
 		isUpdatingUserRole.value = true;
 
 		const adminUpdateUserRoleRequest: AdminUpdateUserRoleRequestDto = {
-			uuid: userRolesFormModel.value.uuid,
-			uid: undefined as never,
-			newRoles: userRolesFormModel.value.userRoles,
+			uid,
+			newRoles: userRoles,
 		};
 
 		const adminUpdateUserRolesResult = await adminUpdateUserRoleController(adminUpdateUserRoleRequest);
@@ -141,9 +133,6 @@
 			<NFormItem label="用户 UID" path="uid">
 				<NInputNumber v-model:value="userRolesFormModel.uid" placeholder="查询用户后显示" :showButton="false" :disabled="true" />
 			</NFormItem>
-			<NFormItem label="用户 UUID" path="uuid">
-				<NInput v-model:value="userRolesFormModel.uuid" placeholder="查询用户后显示" :disabled="true" />
-			</NFormItem>
 			<NFormItem label="用户名" path="username">
 				<NInput v-model:value="userRolesFormModel.username" placeholder="查询用户后显示" :disabled="true" />
 			</NFormItem>
@@ -155,7 +144,7 @@
 			</NFormItem>
 			<NFormItem label="用户身份" path="userRoles">
 				<NTransfer
-					:disabled="!isEnableEditUserRole || !userRolesFormModel.uuid"
+					:disabled="!isEnableEditUserRole || userRolesFormModel.uid === undefined"
 					v-model:value="userRolesFormModel.userRoles"
 					:options="rbacRoleOption"
 					sourceFilterable
@@ -164,7 +153,7 @@
 			</NFormItem>
 			<!-- TODO: 我想要 label 的占位又不想显示 label 文本，难道只能用 label=" " 这种不优雅的方式吗？ -->
 			<NFormItem label=" ">
-				<NButton :disabled="!isEnableEditUserRole || !userRolesFormModel.uuid" @click="isShowSubmitUserRolesModal = true">
+				<NButton :disabled="!isEnableEditUserRole || userRolesFormModel.uid === undefined" @click="isShowSubmitUserRolesModal = true">
 					更新用户身份
 				</NButton>
 			</NFormItem>
@@ -181,9 +170,6 @@
 			<NForm>
 				<NFormItem label="用户 UID">
 					<NInputNumber v-model:value="userRolesFormModel.uid" :showButton="false" :disabled="true" class="is-full" />
-				</NFormItem>
-				<NFormItem label="用户 UUID">
-					<NInput v-model:value="userRolesFormModel.uuid" :showButton="false" :disabled="true" />
 				</NFormItem>
 				<NFormItem label="用户的身份将会更新为下列身份">
 					<NFlex>

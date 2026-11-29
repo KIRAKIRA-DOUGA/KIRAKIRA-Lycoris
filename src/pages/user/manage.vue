@@ -10,17 +10,17 @@
 	const isEditingUserInfo = ref(false);
 	const isBanUser = ref(false);
 
-	const currentClearingUserInfo = ref("");
-	const userInputClearingUserInfo = ref("");
-	const userInputBanUserInfo = ref("");
+	const clearUid = ref<number | null>(null);
+	const enteredClearUid = ref("");
+	const confirmedClearUid = computed(() => enteredClearUid.value === String(clearUid.value) ? clearUid.value : null);
+	const banUid = ref<number | null>(null);
+	const enteredBanUid = ref("");
+	const confirmedBanUid = computed(() => enteredBanUid.value === String(banUid.value) ? banUid.value : null);
 	const searchUserUid = ref<number | null>(null);
-	const currentClearingUserInfoByUid = ref(0);
 	const currentSortKey = ref<string | null>("uid");
 	const currentSortOrder = ref<"ascend" | "descend" | false>("ascend");
-	const currentBanUserInfo = ref("");
 	const defaultEditUserInfoData = {
 		uid: -1,
-		UUID: "",
 		email: "",
 		userNickname: "",
 		username: "",
@@ -50,7 +50,7 @@
 				refreshEditUserInfo(row);
 				break;
 			case "ban":
-				openBanUserModal(row.UUID ?? "");
+				openBanUserModal(row.uid);
 				break;
 
 			default:
@@ -64,10 +64,6 @@
 			key: "uid",
 			sorter: "default",
 			sortOrder: currentSortKey.value === "uid" ? currentSortOrder.value : false,
-		},
-		{
-			title: "UUID",
-			key: "UUID",
 		},
 		{
 			title: "昵称",
@@ -114,7 +110,7 @@
 					<NDropdown options={options} trigger="click" placement="bottom-end" onSelect={(key: string) => handleSelect(key, row)}>
 						<NButton strong secondary size="small" class="mie-2">{{ icon: <Icon name="moreHoriz" /> }}</NButton>
 					</NDropdown>
-					<NButton type="error" strong secondary size="small" class="mie-2" onClick={() => openClearUserInfoModal(row.UUID ?? "", row.uid ?? 0)}>{{ icon: <Icon name="delete" /> }}</NButton>
+					<NButton type="error" strong secondary size="small" class="mie-2" onClick={() => openClearUserInfoModal(row.uid)}>{{ icon: <Icon name="delete" /> }}</NButton>
 				</NSpace>
 			),
 		},
@@ -204,12 +200,10 @@
 	 * 封禁用户
 	 */
 	async function banUser() {
-		if (userInputBanUserInfo.value === "") return;
-		if (userInputBanUserInfo.value !== currentBanUserInfo.value) return;
+		if (confirmedBanUid.value === null) return;
 		isBanUser.value = true;
 		const banUserRequest: AdminUpdateUserRoleRequestDto = {
-			uuid: currentBanUserInfo.value,
-			uid: undefined as never,
+			uid: confirmedBanUid.value,
 			newRoles: ["blocked"],
 		};
 		const banUserResult = await adminUpdateUserRoleController(banUserRequest);
@@ -226,11 +220,10 @@
 	 * 清空用户信息
 	 */
 	async function clearUserInfo() {
-		if (currentClearingUserInfo.value === "") return;
-		if (userInputClearingUserInfo.value !== currentClearingUserInfo.value) return;
+		if (confirmedClearUid.value === null) return;
 		isClearingUserInfo.value = true;
 		const clearUserInfoRequest: AdminClearUserInfoRequestDto = {
-			uid: currentClearingUserInfoByUid.value,
+			uid: confirmedClearUid.value,
 		};
 		const clearUserInfoResult = await adminClearUserInfo(clearUserInfoRequest);
 		if (clearUserInfoResult.success) {
@@ -277,10 +270,9 @@
 	 * 刷新编辑用户信息
 	 */
 	function refreshEditUserInfo(row: NonNullable<UserList>[number]) {
-		if (!row) return;
+		if (!Number.isSafeInteger(row.uid) || row.uid < 0) return;
 		Object.assign(editUserInfoData, {
 			uid: row.uid,
-			UUID: row.UUID,
 			email: row.email,
 			userNickname: row.userNickname,
 			username: row.username,
@@ -293,12 +285,13 @@
 	}
 
 	/**
-	 * 更新正在删除的用户 UUID，并打开删除用户信息的表单
-	 * @param deleteUUID 正在删除的用户信息
+	 * 打开清空用户信息的确认表单
+	 * @param uid 目标用户的公开 UID
 	 */
-	function openClearUserInfoModal(clearUUID: string, clearUid: number) {
-		currentClearingUserInfo.value = clearUUID;
-		currentClearingUserInfoByUid.value = clearUid;
+	function openClearUserInfoModal(uid: number) {
+		if (!Number.isSafeInteger(uid) || uid < 0) return;
+		clearUid.value = uid;
+		enteredClearUid.value = "";
 		isShowClearUserInfoModal.value = true;
 	}
 
@@ -307,15 +300,17 @@
 	 */
 	function closeClearUserInfoModal() {
 		isShowClearUserInfoModal.value = false;
-		currentClearingUserInfo.value = "";
+		clearUid.value = null;
 	}
 
 	/**
-	 * 更新正在封禁的用户 UUID，并打开封禁用户信息的表单
-	 * @param banUUID 正在封禁的用户信息
+	 * 打开封禁用户的确认表单
+	 * @param uid 目标用户的公开 UID
 	 */
-	function openBanUserModal(banUUID: string) {
-		currentBanUserInfo.value = banUUID;
+	function openBanUserModal(uid: number) {
+		if (!Number.isSafeInteger(uid) || uid < 0) return;
+		banUid.value = uid;
+		enteredBanUid.value = "";
 		isShowBanUserModal.value = true;
 	}
 
@@ -324,7 +319,7 @@
 	 */
 	function closeBanUserModal() {
 		isShowBanUserModal.value = false;
-		currentBanUserInfo.value = "";
+		banUid.value = null;
 	}
 
 	/**
@@ -352,9 +347,9 @@
 					</NUl>
 					<NP>操作</NP>
 					<NUl>
-						<NLi>点击编辑按钮可以编辑用户信息，输入用户的 UUID 来确认编辑</NLi>
-						<NLi>点击封禁按钮可以封禁用户，输入用户的 UUID 来确认封禁</NLi>
-						<NLi>点击删除按钮可以删除用户信息，输入用户的 UUID 来确认删除</NLi>
+						<NLi>点击编辑按钮可以编辑用户信息，保存前请核对用户的 UID</NLi>
+						<NLi>点击封禁按钮可以封禁用户，输入用户的 UID 来确认封禁</NLi>
+						<NLi>点击删除按钮可以删除用户信息，输入用户的 UID 来确认删除</NLi>
 					</NUl>
 					<NP>在编辑页面里你可以编辑用户的信息<br />但在修改前请慎重考虑是否符合规范</NP>
 				</NCollapseItem>
@@ -423,9 +418,6 @@
 					</NCol>
 
 					<NCol :span="14">
-						<NFormItem label="UUID">
-							<NInput :value="editUserInfoData.UUID" disabled />
-						</NFormItem>
 						<NFormItem label="用户名">
 							<NInput v-model:value="editUserInfoData.username" />
 						</NFormItem>
@@ -486,13 +478,13 @@
 			:title="`确认要删除该用户信息吗？`"
 		>
 			<br />
-			<NFormItem :label="`请输入用户的UUID来确定删除 ${currentClearingUserInfo}`">
-				<NInput v-model:value="userInputClearingUserInfo" placeholder="用户 UUID" />
+			<NFormItem :label="`请输入用户的 UID（${clearUid}）以确认删除`">
+				<NInput v-model:value="enteredClearUid" placeholder="用户 UID" />
 			</NFormItem>
 
 			<template #action>
 				<NButton @click="closeClearUserInfoModal">算了</NButton>
-				<NButton :disabled="currentClearingUserInfo !== userInputClearingUserInfo" :loading="isClearingUserInfo" type="warning" :secondary="true" @click="clearUserInfo()">确认删除</NButton>
+				<NButton :disabled="confirmedClearUid === null" :loading="isClearingUserInfo" type="warning" :secondary="true" @click="clearUserInfo()">确认删除</NButton>
 			</template>
 		</NModal>
 
@@ -503,13 +495,13 @@
 			:title="`确认要封禁该用户吗？`"
 		>
 			<br />
-			<NFormItem :label="`请输入用户的UUID来确定封禁 ${currentBanUserInfo}`">
-				<NInput v-model:value="userInputBanUserInfo" placeholder="用户 UUID" />
+			<NFormItem :label="`请输入用户的 UID（${banUid}）以确认封禁`">
+				<NInput v-model:value="enteredBanUid" placeholder="用户 UID" />
 			</NFormItem>
 
 			<template #action>
 				<NButton @click="closeBanUserModal">算了</NButton>
-				<NButton :disabled="currentBanUserInfo !== userInputBanUserInfo" :loading="isBanUser" type="warning" :secondary="true" @click="banUser()">确认封禁</NButton>
+				<NButton :disabled="confirmedBanUid === null" :loading="isBanUser" type="warning" :secondary="true" @click="banUser()">确认封禁</NButton>
 			</template>
 		</NModal>
 

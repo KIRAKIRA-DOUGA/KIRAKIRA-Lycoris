@@ -282,8 +282,6 @@ export type AdminGetUserRolesByUidResponseDto = {
 	result?: {
 		/** 用户的 UID */
 		uid: number;
-		/** 用户的 UUID */
-		uuid: string;
 		/** 用户名 */
 		username: string;
 		/** 用户昵称 */
@@ -296,31 +294,14 @@ export type AdminGetUserRolesByUidResponseDto = {
 };
 
 /**
- * 管理员使用 UUID 更新用户身份
- */
-type AdminUpdateUserRoleByUUID = {
-	/** 要被更新身份的用户的 UUID，不带有 UID */
-	uuid: string;
-	uid: never;
-	/** 新的身份 */
-	newRoles: string[];
-};
-
-/**
- * 管理员使用 UID 更新用户身份
- */
-type AdminUpdateUserRoleByUID = {
-	/** 要被更新身份的用户的 UID，不带有 UUID */
-	uid: number;
-	uuid: never;
-	/** 新的身份 */
-	newRoles: string[];
-};
-
-/**
  * 管理员更新用户身份的请求载荷
  */
-export type AdminUpdateUserRoleRequestDto = AdminUpdateUserRoleByUUID | AdminUpdateUserRoleByUID;
+export type AdminUpdateUserRoleRequestDto = {
+	/** 目标用户的公开 UID */
+	uid: number;
+	/** 新的身份 */
+	newRoles: string[];
+};
 
 /**
  * 管理员更新用户身份的请求响应

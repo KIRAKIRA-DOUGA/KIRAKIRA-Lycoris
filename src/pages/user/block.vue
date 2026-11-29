@@ -4,8 +4,9 @@
 
 	const isShowUnbanUserModal = ref(false);
 	const isUnbanUser = ref(false);
-	const currentUnbanUserInfo = ref<string>("");
-	const userInputUnbanUserInfo = ref<string>("");
+	const unbanUid = ref<number | null>(null);
+	const enteredUnbanUid = ref("");
+	const confirmedUnbanUid = computed(() => enteredUnbanUid.value === String(unbanUid.value) ? unbanUid.value : null);
 
 	const searchUserUid = ref<number | null>(null);
 	const currentSortKey = ref<string | null>("uid");
@@ -17,10 +18,6 @@
 			key: "uid",
 			sorter: "default",
 			sortOrder: currentSortKey.value === "uid" ? currentSortOrder.value : false,
-		},
-		{
-			title: "UUID",
-			key: "UUID",
 		},
 		{
 			title: "昵称",
@@ -64,7 +61,7 @@
 			key: "actions",
 			render: row => (
 				<NFlex>
-					<NButton strong secondary size="small" type="success" onClick={() => openUnbanUserModal(row.UUID)}>{{ icon: () => <Icon name="check" /> }}</NButton>
+					<NButton strong secondary size="small" type="success" onClick={() => openUnbanUserModal(row.uid)}>{{ icon: () => <Icon name="check" /> }}</NButton>
 				</NFlex>
 			),
 		},
@@ -151,12 +148,10 @@
 	 * 解封用户
 	 */
 	async function unbanUser() {
-		if (userInputUnbanUserInfo.value === "") return;
-		if (userInputUnbanUserInfo.value !== currentUnbanUserInfo.value) return;
+		if (confirmedUnbanUid.value === null) return;
 		isUnbanUser.value = true;
 		const unbanUserRequest: AdminUpdateUserRoleRequestDto = {
-			uuid: currentUnbanUserInfo.value,
-			uid: undefined as never,
+			uid: confirmedUnbanUid.value,
 			newRoles: ["user"],
 		};
 		const unbanUserResult = await adminUpdateUserRoleController(unbanUserRequest);
@@ -170,11 +165,13 @@
 	}
 
 	/**
-	 * 更新正在解封的用户 UUID，并打开解封用户信息的表单
-	 * @param banUUID 正在解封的用户信息
+	 * 打开解封用户的确认表单
+	 * @param uid 目标用户的公开 UID
 	 */
-	function openUnbanUserModal(banUUID: string) {
-		currentUnbanUserInfo.value = banUUID;
+	function openUnbanUserModal(uid: number) {
+		if (!Number.isSafeInteger(uid) || uid < 0) return;
+		unbanUid.value = uid;
+		enteredUnbanUid.value = "";
 		isShowUnbanUserModal.value = true;
 	}
 
@@ -183,7 +180,7 @@
 	 */
 	function closeUnbanUserModal() {
 		isShowUnbanUserModal.value = false;
-		currentUnbanUserInfo.value = "";
+		unbanUid.value = null;
 	}
 
 	onMounted(() => { getUserInfo(); });
@@ -201,7 +198,7 @@
 						<NLi>再次点击可以切换“升序”及“降序”</NLi>
 						<NLi>默认以 UID 升序排列</NLi>
 					</NUl>
-					<NP>点击解封按钮可以解封用户，输入用户的 UUID 来确认解封</NP>
+					<NP>点击解封按钮可以解封用户，输入用户的 UID 来确认解封</NP>
 					<NP>解封后，用户将恢复为普通用户</NP>
 				</NCollapseItem>
 			</NCollapse>
@@ -241,13 +238,13 @@
 			:title="`确认要解封该用户吗？`"
 		>
 			<br />
-			<NFormItem :label="`请输入用户的 UUID 来确定解封 ${currentUnbanUserInfo}`">
-				<NInput v-model:value="userInputUnbanUserInfo" placeholder="用户 UUID" />
+			<NFormItem :label="`请输入用户的 UID（${unbanUid}）以确认解封`">
+				<NInput v-model:value="enteredUnbanUid" placeholder="用户 UID" />
 			</NFormItem>
 
 			<template #action>
 				<NButton @click="closeUnbanUserModal">算了</NButton>
-				<NButton :disabled="currentUnbanUserInfo !== userInputUnbanUserInfo" :loading="isUnbanUser" type="warning" :secondary="true" @click="unbanUser()">确认解封</NButton>
+				<NButton :disabled="confirmedUnbanUid === null" :loading="isUnbanUser" type="warning" :secondary="true" @click="unbanUser()">确认解封</NButton>
 			</template>
 		</NModal>
 

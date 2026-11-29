@@ -750,7 +750,6 @@ export type GetBlockedUserResponseDto = {
 	result?: (
 		GetUserInfoByUidResponseDto["result"] & {
 			uid: number;
-			UUID: string;
 		}
 	)[];
 	/** 数据总长度 */
@@ -788,13 +787,17 @@ export type AdminGetUserInfoResponseDto = {
 	message?: string;
 	/** 请求响应 */
 	result?: (
-		GetSelfUserInfoResponseDto["result"] & {
+		GetUserInfoByUidResponseDto["result"] & {
 			uid: number;
-			UUID: string;
+			/** 审核页面显示的邮箱 */
+			email?: string;
+			/** 注册时使用的邀请码 */
+			invitationCode?: string;
+			/** 个人资料中的生日 */
+			userBirthday?: string;
 			avatar: string;
 			userBannerImage: string;
 			editDateTime: number;
-			editOperatorUUID: string;
 			isUpdatedAfterReview: boolean;
 		}
 	)[];
@@ -806,8 +809,8 @@ export type AdminGetUserInfoResponseDto = {
  * 管理员通过用户信息审核的请求载荷
  */
 export type ApproveUserInfoRequestDto = {
-	/** 用户的 UUID */
-	UUID: string;
+	/** 用户的公开 UID */
+	uid: number;
 };
 
 /**
