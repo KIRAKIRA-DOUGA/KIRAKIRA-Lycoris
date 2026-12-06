@@ -27,10 +27,6 @@ type RbacApiPath = {
 	apiPathColor?: string;
 	/** API 路径的描述 */
 	apiPathDescription?: string;
-	/** API 路径创建者 - 非空 */
-	creatorUuid: string;
-	/** API 路径最后更新者 - 非空 */
-	lastEditorUuid: string;
 	/** 系统专用字段-创建时间 - 非空 */
 	createDateTime: number;
 	/** 系统专用字段-最后编辑时间 - 非空 */
@@ -151,14 +147,6 @@ type RbacRole = {
 	editDateTime: number;
 };
 
-/** 创建角色或更新角色权限后返回的角色信息 */
-type RbacRoleWithEditors = RbacRole & {
-	/** 角色创建者的用户 UUID */
-	creatorUuid: string;
-	/** 角色最后编辑者的用户 UUID */
-	lastEditorUuid: string;
-};
-
 /**
  * 创建 RBAC 身份的请求载荷
  */
@@ -182,7 +170,7 @@ export type CreateRbacRoleResponseDto = {
 	/** 附加的文本消息 */
 	message?: string;
 	/** 如果成功，返回创建的数据 */
-	result?: RbacRoleWithEditors;
+	result?: RbacRole;
 };
 
 /**
@@ -236,10 +224,7 @@ export type GetRbacRoleResponseDto = {
 	/** 附加的文本消息 */
 	message?: string;
 	/** 如果成功，返回数据 */
-	result?: (
-		& RbacRole
-		& { apiPathList: RbacApiPathResult[] }
-	)[];
+	result?: (RbacRole & { apiPathList: RbacApiPath[] })[];
 	/** 如果成功，返回合计数据 */
 	count?: number;
 };
@@ -263,7 +248,7 @@ export type UpdateApiPathPermissionsForRoleResponseDto = {
 	/** 附加的文本消息 */
 	message?: string;
 	/** 如果成功，返回数据 */
-	result?: RbacRoleWithEditors;
+	result?: RbacRole;
 };
 
 /**

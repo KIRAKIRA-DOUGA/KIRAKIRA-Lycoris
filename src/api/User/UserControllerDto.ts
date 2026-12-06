@@ -490,8 +490,6 @@ export type RequestSendVerificationCodeResponseDto = {
 type InvitationCode = {
 	/** 生成邀请码的用户 UID - 非空 */
 	creatorUid: number;
-	/** 生成邀请码的用户 UUID - 非空 */
-	creatorUUID: string;
 	/** 邀请码 - 非空 */
 	invitationCode: string;
 	/** 生成邀请码的时间 - 非空 */
@@ -529,7 +527,7 @@ export type GetMyInvitationCodeResponseDto = {
 	/** 附加的文本消息 */
 	message?: string;
 	/** 邀请码列表 */
-	invitationCodeResult: InvitationCode[];
+	invitationCodeResult: Omit<InvitationCode, "disabled">[];
 };
 
 /**
@@ -544,8 +542,6 @@ export type AdminGetUserByInvitationCodeResponseDto = {
 	userInfoResult: {
 		/** 用户 UID */
 		uid?: number;
-		/** 用户 UUID */
-		uuid?: string;
 	};
 };
 
