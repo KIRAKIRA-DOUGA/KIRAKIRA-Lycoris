@@ -3,7 +3,7 @@ import autoImport from "unplugin-auto-import/vite";
 import components from "unplugin-vue-components/vite";
 import { NaiveUiResolver } from "unplugin-vue-components/resolvers";
 import vueRouter from "unplugin-vue-router/vite";
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig } from "vite";
 import tsconfigPaths from "vite-tsconfig-paths";
 import tailwindcss from "@tailwindcss/vite";
 import autoprefixer from "autoprefixer";
@@ -15,10 +15,9 @@ const naiveUIComponents = naiveUIJson.contributions.html["vue-components"].map(c
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
 	const isDevelopment = mode === "development";
-	const env = loadEnv(mode, process.cwd(), "");
 	return {
 		plugins: [
-			tsconfigPaths(),
+			tsconfigPaths({ loose: true }),
 			vueRouter({
 				dts: "./src/types/auto-router.d.ts",
 			}),
