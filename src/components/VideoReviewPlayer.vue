@@ -15,7 +15,6 @@
 	const media = ref<HTMLVideoElement>();
 	const loading = ref(true);
 	const error = ref("");
-	const mode = ref<VideoReviewAssetLink["format"]>();
 	const rate = ref(1);
 	const rates = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 	const tracks = ref<shaka.extern.Track[]>([]);
@@ -28,7 +27,9 @@
 		})),
 	]);
 	let player: shaka.Player | undefined;
+	let teardown: Promise<void> | undefined;
 	let destroyed = false;
+	let loadingAsset = false;
 	let retryUsed = false;
 	let timer: number | undefined;
 	let expiresAt: number | undefined;
@@ -36,14 +37,12 @@
 
 	function stopMedia() {
 		window.clearTimeout(timer);
-		const element = media.value;
-		const instance = player;
-		player = undefined;
-		if (instance) void instance.destroy().catch(() => {});
-		if (element) {
-			element.pause();
-			element.removeAttribute("src");
-			element.load();
+		media.value?.pause();
+		tracks.value = [];
+		if (player) {
+			player.removeEventListener("error", handleStreamError);
+			teardown = player.destroy().catch(() => {});
+			player = undefined;
 		}
 	}
 
@@ -67,12 +66,6 @@
 		if (!state.paused) void element.play().catch(() => {});
 	}
 
-	function nativeLoaded() {
-		if (destroyed || mode.value !== "mp4" || !media.value || !pendingState) return;
-		restore(media.value, pendingState);
-		pendingState = undefined;
-	}
-
 	function changeQuality(value: number) {
 		qualityId.value = value;
 		if (!player) return;
@@ -87,22 +80,33 @@
 		playbackFailed(!!denied);
 	}
 
-	async function loadDash(element: HTMLVideoElement, signed: VideoReviewAssetLink, state: PlaybackState) {
+	async function loadSource(element: HTMLVideoElement, signed: VideoReviewAssetLink, state: PlaybackState) {
+		await teardown;
+		if (destroyed) return;
+		const mimeType = signed.format === "mp4" ? "video/mp4" : "application/dash+xml";
+		if (signed.format === "mp4" && !element.canPlayType(mimeType))
+			throw new VideoReviewError("PLAYBACK_UNSUPPORTED", "当前浏览器无法播放 MP4。");
 		if (!player) {
 			const shakaModule = (await import("shaka-player")).default;
 			if (destroyed) return;
 			shakaModule.polyfill.installAll();
-			if (!shakaModule.Player.isBrowserSupported()) throw new VideoReviewError("DASH_UNSUPPORTED", "当前浏览器无法播放 DASH。");
+			if (signed.format === "dash" && !shakaModule.Player.isBrowserSupported())
+				throw new VideoReviewError("DASH_UNSUPPORTED", "当前浏览器无法播放 DASH。");
 			const instance = new shakaModule.Player();
 			player = instance;
 			instance.addEventListener("error", handleStreamError);
-			await instance.attach(element);
+			await instance.attach(element, false);
 		}
 		if (destroyed || !player) return;
-		await player.load(signed.link, state.time, "application/dash+xml");
+		await player.load(signed.link, state.time, mimeType);
 		if (destroyed || !player) return;
-		tracks.value = player.getVariantTracks();
-		changeQuality(tracks.value.some(track => track.id === qualityId.value) ? qualityId.value : -1);
+		if (signed.format === "dash") {
+			tracks.value = player.getVariantTracks();
+			changeQuality(tracks.value.some(track => track.id === qualityId.value) ? qualityId.value : -1);
+		} else {
+			tracks.value = [];
+			qualityId.value = -1;
+		}
 		restore(element, state);
 		pendingState = undefined;
 	}
@@ -130,7 +134,8 @@
 
 	async function load(preserve = false) {
 		const element = media.value;
-		if (!element || destroyed) return;
+		if (!element || destroyed || loadingAsset) return;
+		loadingAsset = true;
 		loading.value = true;
 		error.value = "";
 		window.clearTimeout(timer);
@@ -140,20 +145,8 @@
 			if (destroyed) return;
 			const state = preserve ? snapshot(element) : { time: 0, paused: true, rate: rate.value };
 			expiresAt = signed.expiresAt;
-			mode.value = signed.format;
 			pendingState = state;
-			if (signed.format === "dash")
-				await loadDash(element, signed, state);
-			else {
-				if (player) {
-					await player.destroy();
-					player = undefined;
-					if (destroyed) return;
-				}
-				tracks.value = [];
-				element.src = signed.link;
-				element.load();
-			}
+			await loadSource(element, signed, state);
 			if (!destroyed) scheduleRefresh();
 		} catch (cause) {
 			if (destroyed) return;
@@ -170,6 +163,7 @@
 				else fail(cause instanceof VideoReviewError ? reviewErrorMessage(cause) : "视频加载失败。请重试或检查转码状态。");
 			}
 		} finally {
+			loadingAsset = false;
 			if (!destroyed) loading.value = false;
 		}
 		if (retry && !destroyed) void load(true);
@@ -223,8 +217,6 @@
 				playsinline
 				preload="metadata"
 				aria-label="待审核视频"
-				@loadedmetadata="nativeLoaded"
-				@error="playbackFailed()"
 				@playing="retryUsed = false"
 			/>
 			<div v-if="loading" class="pointer-events-none absolute inset-0 grid place-items-center bg-black/40">
@@ -247,7 +239,7 @@
 				@update:value="changeRate"
 			/>
 			<NSelect
-				v-if="mode === 'dash' && tracks.length"
+				v-if="tracks.length"
 				aria-label="画质"
 				class="w-40"
 				size="small"
