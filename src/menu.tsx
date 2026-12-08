@@ -53,11 +53,6 @@ const menu: MenuItem[] = [
 				key: "pending-review",
 				icon: "approval",
 			},
-			{
-				label: "高亮讨论",
-				key: "highlight",
-				icon: "forum",
-			},
 		],
 	},
 	{
