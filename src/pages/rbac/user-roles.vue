@@ -1,5 +1,6 @@
 <script setup lang="ts">
 	const dialog = useDialog();
+	const message = useMessage();
 
 	const isEnableEditUserRole = ref(false);
 	const isShowSubmitUserRolesModal = ref(false);
@@ -16,37 +17,38 @@
 	}));
 
 	const userRolesFormModel = ref<{
-		uid: number | undefined;
-		uuid: string | undefined;
-		username: string | undefined;
-		userNickname: string | undefined;
-		userRoles: string[] | undefined;
-	}>({
-		uid: undefined,
-		uuid: undefined,
-		username: undefined,
-		userNickname: undefined,
-		userRoles: undefined,
-	});
+		uid?: number;
+		uuid?: string;
+		username?: string;
+		userNickname?: string;
+		userRoles?: string[];
+	}>({});
 
 	/**
 	 * 通过 UID 获取一个用户的身份
 	 */
 	async function adminFetchUserRole() {
-		if (inputUid.value === undefined || inputUid.value === null) return;
+		const uid = inputUid.value;
+		userRolesFormModel.value = {};
+		if (uid === undefined || uid === null) return;
 
-		const adminGetUserRolesByUidRequest: AdminGetUserRolesByUidRequestDto = {
-			uid: inputUid.value ?? 0,
-		};
-		const userRolesResult = await adminGetUserRolesController(adminGetUserRolesByUidRequest);
-		if (userRolesResult.success)
+		try {
+			const { success, result } = await adminGetUserRolesController({ uid });
+			if (inputUid.value !== uid) return;
+			if (!success || result?.uid !== uid || typeof result.uuid !== "string" || !result.uuid.trim()) {
+				message.error("未能核对该用户的身份信息，请重新查询");
+				return;
+			}
 			userRolesFormModel.value = {
-				uid: userRolesResult.result?.uid,
-				uuid: userRolesResult.result?.uuid,
-				username: userRolesResult.result?.username,
-				userNickname: userRolesResult.result?.userNickname,
-				userRoles: userRolesResult.result?.roles.map(role => role.roleName),
+				uid: result.uid,
+				uuid: result.uuid,
+				username: result.username,
+				userNickname: result.userNickname,
+				userRoles: result.roles.map(role => role.roleName),
 			};
+		} catch {
+			if (inputUid.value === uid) message.error("查询用户身份失败，请重试");
+		}
 	}
 
 	/**
@@ -71,30 +73,34 @@
 	 * 管理员更新用户的身份
 	 */
 	async function adminUpdateUserRoles() {
-		if (!userRolesFormModel.value.uuid || !userRolesFormModel.value.userRoles) return;
+		const { uid, uuid, userRoles } = userRolesFormModel.value;
+		if (isUpdatingUserRole.value || uid === undefined || !uuid || !userRoles) return;
 
 		isUpdatingUserRole.value = true;
 
 		const adminUpdateUserRoleRequest: AdminUpdateUserRoleRequestDto = {
-			uuid: userRolesFormModel.value.uuid,
-			uid: undefined as never,
-			newRoles: userRolesFormModel.value.userRoles,
+			uid,
+			uuid,
+			newRoles: userRoles,
 		};
 
-		const adminUpdateUserRolesResult = await adminUpdateUserRoleController(adminUpdateUserRoleRequest);
-
-		if (adminUpdateUserRolesResult.success) {
-			await adminFetchUserRole();
-			isEnableEditUserRole.value = false;
-			isShowSubmitUserRolesModal.value = false;
-		} else
-			dialog.error({
-				title: "管理员更新用户的身份失败",
-				content: adminUpdateUserRolesResult.message,
-				positiveText: "知道了",
-			});
-
-		isUpdatingUserRole.value = false;
+		try {
+			const adminUpdateUserRolesResult = await adminUpdateUserRoleController(adminUpdateUserRoleRequest);
+			if (adminUpdateUserRolesResult.success) {
+				isEnableEditUserRole.value = false;
+				isShowSubmitUserRolesModal.value = false;
+				await adminFetchUserRole();
+			} else
+				dialog.error({
+					title: "管理员更新用户的身份失败",
+					content: adminUpdateUserRolesResult.message,
+					positiveText: "知道了",
+				});
+		} catch {
+			message.error("更新用户身份请求失败，请重新查询该用户的身份");
+		} finally {
+			isUpdatingUserRole.value = false;
+		}
 	}
 
 	onMounted(fetchRbacRole);
@@ -141,9 +147,6 @@
 			<NFormItem label="用户 UID" path="uid">
 				<NInputNumber v-model:value="userRolesFormModel.uid" placeholder="查询用户后显示" :showButton="false" :disabled="true" />
 			</NFormItem>
-			<NFormItem label="用户 UUID" path="uuid">
-				<NInput v-model:value="userRolesFormModel.uuid" placeholder="查询用户后显示" :disabled="true" />
-			</NFormItem>
 			<NFormItem label="用户名" path="username">
 				<NInput v-model:value="userRolesFormModel.username" placeholder="查询用户后显示" :disabled="true" />
 			</NFormItem>
@@ -155,7 +158,7 @@
 			</NFormItem>
 			<NFormItem label="用户身份" path="userRoles">
 				<NTransfer
-					:disabled="!isEnableEditUserRole || !userRolesFormModel.uuid"
+					:disabled="!isEnableEditUserRole || userRolesFormModel.uid === undefined"
 					v-model:value="userRolesFormModel.userRoles"
 					:options="rbacRoleOption"
 					sourceFilterable
@@ -164,7 +167,7 @@
 			</NFormItem>
 			<!-- TODO: 我想要 label 的占位又不想显示 label 文本，难道只能用 label=" " 这种不优雅的方式吗？ -->
 			<NFormItem label=" ">
-				<NButton :disabled="!isEnableEditUserRole || !userRolesFormModel.uuid" @click="isShowSubmitUserRolesModal = true">
+				<NButton :disabled="!isEnableEditUserRole || userRolesFormModel.uid === undefined" @click="isShowSubmitUserRolesModal = true">
 					更新用户身份
 				</NButton>
 			</NFormItem>
@@ -181,9 +184,6 @@
 			<NForm>
 				<NFormItem label="用户 UID">
 					<NInputNumber v-model:value="userRolesFormModel.uid" :showButton="false" :disabled="true" class="is-full" />
-				</NFormItem>
-				<NFormItem label="用户 UUID">
-					<NInput v-model:value="userRolesFormModel.uuid" :showButton="false" :disabled="true" />
 				</NFormItem>
 				<NFormItem label="用户的身份将会更新为下列身份">
 					<NFlex>

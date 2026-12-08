@@ -10,6 +10,7 @@
 	const currentSortOrder = ref<"ascend" | "descend" | undefined>("ascend");
 	const defaultUserInfoData = {
 		uid: -1,
+		UUID: "",
 		avatar: "",
 		userBannerImage: "",
 		userNickname: "",
@@ -31,10 +32,6 @@
 			key: "uid",
 			sorter: "default",
 			sortOrder: currentSortKey.value === "uid" ? currentSortOrder.value : false,
-		},
-		{
-			title: "UUID",
-			key: "UUID",
 		},
 		{
 			title: "昵称",
@@ -79,7 +76,7 @@
 			render: row => (
 				<NFlex>
 					<NButton strong secondary size="small" type="info" onClick={() => openUserInfoModal(row)}>{{ icon: () => <Icon name="description" /> }}</NButton>
-					<NPopconfirm onPositiveClick={() => clearUserInfo(row.uid)}>
+					<NPopconfirm onPositiveClick={() => clearUserInfo(row)}>
 						{{
 							trigger: <NButton type="error" strong secondary size="small">{{ icon: <Icon name="delete" /> }}</NButton>,
 							default: "确认驳回该用户修改信息审核吗？",
@@ -156,20 +153,33 @@
 
 	/**
 	 * 清空用户信息
+	 * @param user 已选中的用户资料
 	 */
-	async function clearUserInfo(uid: number) {
+	async function clearUserInfo(user: Pick<NonNullable<UserList>[number], "uid" | "UUID">) {
+		if (isDeleteUser.value) return;
+		if (!Number.isSafeInteger(user.uid) || user.uid < 0 || typeof user.UUID !== "string" || !user.UUID.trim()) {
+			message.error("未能核对该用户的身份信息，请刷新列表");
+			return;
+		}
 		isDeleteUser.value = true;
 		const clearUserInfoRequest: AdminClearUserInfoRequestDto = {
-			uid,
+			uid: user.uid,
+			uuid: user.UUID,
 		};
-		const clearUserInfoResult = await adminClearUserInfo(clearUserInfoRequest);
-		if (clearUserInfoResult.success) {
+		try {
+			const clearUserInfoResult = await adminClearUserInfo(clearUserInfoRequest);
+			if (!clearUserInfoResult.success) {
+				message.error("清除用户信息失败");
+				return;
+			}
 			message.success("清除用户信息成功");
-			isOpenUserInfoModal.value = false;
+			if (userInfoData.UUID === clearUserInfoRequest.uuid) isOpenUserInfoModal.value = false;
 			await getUserInfo();
-		} else
-			message.error("清除用户信息失败");
-		isDeleteUser.value = false;
+		} catch {
+			message.error("清除请求失败，请刷新列表后核对结果");
+		} finally {
+			isDeleteUser.value = false;
+		}
 	}
 
 	/**
@@ -178,6 +188,7 @@
 	function handleUserInfo(userData: NonNullable<UserList>[number]) {
 		Object.assign(userInfoData, {
 			uid: userData.uid,
+			UUID: userData.UUID,
 			avatar: userData.avatar,
 			userBannerImage: userData.userBannerImage,
 			username: userData.username,
@@ -192,27 +203,39 @@
 	 * 通过用户审核
 	 */
 	async function passUserInfo() {
+		if (!isOpenUserInfoModal.value || isPassUser.value) return;
 		isPassUser.value = true;
 		const passUserInfoRequest: AdminEditUserInfoRequestDto = {
 			uid: userInfoData.uid,
+			uuid: userInfoData.UUID,
 			userInfo: {
 				isUpdatedAfterReview: false,
 			},
 		};
-		const passUserInfoResult = await adminEditUserInfo(passUserInfoRequest);
-		if (passUserInfoResult.success) {
+		try {
+			const passUserInfoResult = await adminEditUserInfo(passUserInfoRequest);
+			if (!passUserInfoResult.success) {
+				message.error("通过用户信息失败");
+				return;
+			}
 			message.success("通过用户信息成功");
-			isOpenUserInfoModal.value = false;
+			if (userInfoData.UUID === passUserInfoRequest.uuid) isOpenUserInfoModal.value = false;
 			await getUserInfo();
-		} else
-			message.error("通过用户信息失败");
-		isPassUser.value = false;
+		} catch {
+			message.error("审核请求失败，请刷新列表后核对结果");
+		} finally {
+			isPassUser.value = false;
+		}
 	}
 
 	/**
 	 * 设置数据并打开用户信息的模态框
 	 */
 	function openUserInfoModal(userData: NonNullable<UserList>[number]) {
+		if (!Number.isSafeInteger(userData.uid) || userData.uid < 0 || typeof userData.UUID !== "string" || !userData.UUID.trim()) {
+			message.error("未能核对该用户的身份信息，请刷新列表");
+			return;
+		}
 		isOpenUserInfoModal.value = true;
 		handleUserInfo(userData);
 	}
@@ -232,7 +255,7 @@
 						<NLi>再次点击可以切换“升序”及“降序”</NLi>
 						<NLi>默认以 UID 升序排列</NLi>
 					</NUl>
-					<NP>点击通过按钮可以通过用户信息，输入用户的 UUID 来确认通过<br />通过后，用户将恢复为普通用户</NP>
+					<NP>核对用户的 UID 和资料后，点击通过按钮完成审核。</NP>
 					<NP>点击清除按钮可以清除用户信息，输入用户的 UID 来确认清除<br />清除后，用户信息将被清除</NP>
 				</NCollapseItem>
 			</NCollapse>
@@ -320,7 +343,7 @@
 			</div>
 
 			<div style="margin-top: 24px; text-align: right">
-				<NPopconfirm @positiveClick="clearUserInfo(userInfoData.uid)">
+				<NPopconfirm @positiveClick="clearUserInfo(userInfoData)">
 					<template #trigger>
 						<NButton type="error" :loading="isDeleteUser" style="margin-right: 8px"><Icon name="delete" /></NButton>
 					</template>
