@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import { computed } from "vue";
 	import type { VideoReviewMetadata, VideoReviewTag, VideoReviewVideo } from "api/Video/VideoReviewDto";
+	import VideoReviewDescription from "components/VideoReviewDescription.vue";
 	import { describeReviewReason, formatReviewDate } from "utils/video-review";
 
 	const props = defineProps<{ video: VideoReviewVideo }>();
@@ -76,7 +77,20 @@
 			<div v-for="field in comparison" :key="field.key" class="grid grid-cols-[5rem_minmax(0,1fr)] gap-2 py-2">
 				<dt><NText depth="3">{{ field.label }}</NText></dt>
 				<dd class="min-w-0 whitespace-pre-wrap break-words">
-					<template v-if="field.changed">
+					<template v-if="field.key === 'description'">
+						<template v-if="field.changed">
+							<div class="mb-2">
+								<NTag size="small">当前</NTag>
+								<VideoReviewDescription :description="video.description" title="当前简介" />
+							</div>
+							<div>
+								<NTag size="small" type="warning">修订</NTag>
+								<VideoReviewDescription :description="video.pendingRevision?.description" title="修订简介" />
+							</div>
+						</template>
+						<VideoReviewDescription v-else :description="video.description" />
+					</template>
+					<template v-else-if="field.changed">
 						<div class="mb-2"><NTag size="small">当前</NTag><div>{{ display(field.online) }}</div></div>
 						<div><NTag size="small" type="warning">修订</NTag><div>{{ display(field.pending) }}</div></div>
 					</template>
