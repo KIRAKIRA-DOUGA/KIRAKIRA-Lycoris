@@ -76,10 +76,12 @@
 			<NButton v-if="targets.length" text type="primary" :disabled="disabled || busy" @click="approveAll">全部通过</NButton>
 		</template>
 		<form class="space-y-4" @submit.prevent="submit">
-			<NCheckbox v-if="canRejectWhole" :checked="wholeReject" :disabled="disabled || busy" @update:checked="changeWholeReject">整稿打回</NCheckbox>
-			<NCheckbox v-if="wholeReject && targets.length" v-model:checked="recordParts" :disabled="disabled || busy" class="block">
-				同时记录具体分 P 的打回理由
-			</NCheckbox>
+			<div v-if="canRejectWhole" class="flex flex-col items-start gap-2">
+				<NCheckbox :checked="wholeReject" :disabled="disabled || busy" @update:checked="changeWholeReject">整稿打回</NCheckbox>
+				<NCheckbox v-if="wholeReject && targets.length" v-model:checked="recordParts" :disabled="disabled || busy">
+					同时记录具体分 P 的打回理由
+				</NCheckbox>
+			</div>
 			<NSpace v-for="row in rows" :key="row.target" vertical :wrapItem="false">
 				<NFlex justify="space-between" align="center">
 					<strong>{{ row.label }}</strong>
