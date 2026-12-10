@@ -255,7 +255,6 @@
 							:reviewVersion="detail.video.reviewVersion"
 							:serverNow
 							:tiers="slot === 'pending' ? pickedPart.pendingTiers : pickedPart.tiers"
-							:canShowDanmaku="slot === 'current' && detail.video.reviewStatus === 'approved' && pickedPart.reviewStatus === 'approved'"
 							@invalidated="invalidate"
 						/>
 						<NEmpty v-else :description="stale || leaseExpired ? '请刷新后重新播放' : '当前没有可预览的素材'" class="my-5" />

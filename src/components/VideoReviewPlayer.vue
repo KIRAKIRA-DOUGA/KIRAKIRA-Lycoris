@@ -1,10 +1,9 @@
 <script setup lang="ts">
-	import { FullscreenExitRound, FullscreenRound, NotesRound, PauseRound, PlayArrowRound, ReplayRound, SpeedRound, VolumeOffRound, VolumeUpRound } from "@vicons/material";
+	import { FullscreenExitRound, FullscreenRound, PauseRound, PlayArrowRound, ReplayRound, SpeedRound, VolumeDownRound, VolumeOffRound, VolumeUpRound } from "@vicons/material";
 	import { useThemeVars } from "naive-ui";
 	import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 	import { refreshReviewAsset, reviewContextChanged, reviewErrorMessage, VideoReviewError } from "api/Video/VideoReviewController";
 	import type { AssetSlot, VideoReviewAssetLink } from "api/Video/VideoReviewDto";
-	import VideoReviewDanmaku from "components/VideoReviewDanmaku.vue";
 	import {
 		createPlaybackEngine, getPlaybackEngineKind, getPlaybackErrorReason, isRecoverablePlaybackError,
 		type PlaybackEngine, type PlaybackMedia, type PlaybackTrack,
@@ -17,7 +16,6 @@
 		reviewVersion: number;
 		serverNow: number;
 		tiers?: unknown;
-		canShowDanmaku?: boolean;
 	}>();
 	const emit = defineEmits<{ invalidated: [message: string] }>();
 	const theme = useThemeVars();
@@ -34,14 +32,18 @@
 	const currentTime = ref(0);
 	const duration = ref(0);
 	const seekPreview = ref<number>();
+	const hoverTime = ref<number>();
+	const hoverPercent = ref(0);
 	const displayedTime = computed(() => seekPreview.value ?? currentTime.value);
+	const tooltipTime = computed(() => seekPreview.value ?? hoverTime.value);
+	const tooltipPercent = computed(() => seekPreview.value !== undefined ? percent(seekPreview.value) : hoverPercent.value);
 	const showRemainingTime = ref(false);
+	const showHours = computed(() => duration.value >= 3600);
 	const buffered = shallowRef<{ start: number; end: number }[]>([]);
 	const volume = ref(1);
 	const muted = ref(false);
 	const volumePercent = computed(() => muted.value ? 0 : Math.round(volume.value * 100));
 	const fullscreen = ref(false);
-	const showDanmaku = ref(false);
 	const rate = ref(1);
 	const rates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4];
 	const preservesPitch = ref(false);
@@ -87,6 +89,21 @@
 
 	function percent(time: number) {
 		return duration.value > 0 ? Math.min(Math.max(time / duration.value, 0), 1) * 100 : 0;
+	}
+
+	function updateTimelineHover(event: PointerEvent) {
+		if (disabled.value || !duration.value) return;
+		const timeline = event.currentTarget as HTMLElement;
+		const rect = timeline.getBoundingClientRect();
+		const inset = 6;
+		const trackWidth = Math.max(rect.width - inset * 2, 1);
+		const ratio = Math.min(Math.max((event.clientX - rect.left - inset) / trackWidth, 0), 1);
+		hoverPercent.value = ratio * 100;
+		hoverTime.value = ratio * duration.value;
+	}
+
+	function clearTimelineHover() {
+		hoverTime.value = undefined;
 	}
 
 	function updateBuffered() {
@@ -248,6 +265,8 @@
 		qualityMenu.value = false;
 		speedMenu.value = false;
 		seekPreview.value = undefined;
+		hoverTime.value = undefined;
+		if (!preserve) showRemainingTime.value = false;
 		window.clearTimeout(timer);
 		let retry = false;
 		try {
@@ -314,8 +333,14 @@
 
 	function toggleMute(event: MouseEvent) {
 		(event.currentTarget as HTMLElement).focus({ preventScroll: true });
-		muted.value = !muted.value;
-		if (playback.value) playback.value.muted = muted.value;
+		if (muted.value || volume.value === 0) {
+			muted.value = false;
+			if (volume.value === 0) volume.value = 1;
+		} else muted.value = true;
+		if (playback.value) {
+			playback.value.volume = volume.value;
+			playback.value.muted = muted.value;
+		}
 	}
 
 	async function toggleFullscreen() {
@@ -327,9 +352,14 @@
 		fullscreen.value = document.fullscreenElement === root.value;
 	}
 
-	function formatTime(value: number) {
-		const time = Math.floor(Math.max(value, 0));
-		return String(Math.floor(time / 60)).padStart(2, "0") + ":" + String(time % 60).padStart(2, "0");
+	function formatTime(value: number, forceHours = false) {
+		const totalSeconds = Number.isFinite(value) ? Math.floor(Math.max(value, 0)) : 0;
+		const hours = Math.floor(totalSeconds / 3600);
+		const minutes = String(Math.floor(totalSeconds / 60) % 60).padStart(2, "0");
+		const seconds = String(totalSeconds % 60).padStart(2, "0");
+		return forceHours || hours > 0
+			? `${String(hours).padStart(2, "0")}:${minutes}:${seconds}`
+			: `${minutes}:${seconds}`;
 	}
 
 	function readSlider(event: Event) {
@@ -369,21 +399,51 @@
 	<div
 		ref="root"
 		class="review-player"
-		:style="{ '--player-accent': theme.primaryColor, '--player-panel': theme.cardColor, '--player-line': theme.dividerColor, '--player-text': theme.textColor2 }"
+		:style="{
+			'--player-accent': theme.primaryColor,
+			'--player-accent-hover': theme.primaryColorHover,
+			'--player-panel': theme.cardColor,
+			'--player-popover': theme.popoverColor,
+			'--player-line': theme.dividerColor,
+			'--player-text-strong': theme.textColor1,
+			'--player-text': theme.textColor2,
+			'--player-text-muted': theme.textColor3,
+			'--player-shadow': theme.boxShadow2,
+		}"
 		tabindex="0"
 		role="group"
 		aria-label="审核播放器"
 		@keydown="handleKeys"
 	>
-		<div class="review-surface relative aspect-video overflow-hidden rounded-t bg-black" :aria-busy="loading">
-			<video v-show="engine?.kind !== 'soft'" ref="video" class="h-full w-full object-contain" crossorigin="anonymous" playsinline preload="metadata" aria-label="待审核视频" @click="togglePlayback"></video>
-			<canvas v-show="engine?.kind === 'soft'" :key="canvasKey" ref="canvas" class="h-full w-full object-contain" role="img" aria-label="待审核视频" @click="togglePlayback"></canvas>
-			<VideoReviewDanmaku v-if="canShowDanmaku && showDanmaku" :videoId :partId :time="currentTime" :playing="!paused" :rate />
-			<div v-if="error" class="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70 p-3 text-center text-white">
-				<span role="alert">{{ error }}</span>
-				<NButton size="tiny" type="primary" @click="reload">重新加载素材</NButton>
+		<div class="review-surface relative aspect-video overflow-hidden bg-black" :aria-busy="loading">
+			<video
+				v-show="engine?.kind !== 'soft'"
+				ref="video"
+				class="h-full w-full object-contain"
+				:class="{ 'cursor-pointer': !disabled }"
+				crossorigin="anonymous"
+				playsinline
+				preload="metadata"
+				aria-label="待审核视频"
+				@click="togglePlayback"
+				@dblclick="toggleFullscreen"
+			></video>
+			<canvas
+				v-show="engine?.kind === 'soft'"
+				:key="canvasKey"
+				ref="canvas"
+				class="h-full w-full object-contain"
+				:class="{ 'cursor-pointer': !disabled }"
+				role="img"
+				aria-label="待审核视频"
+				@click="togglePlayback"
+				@dblclick="toggleFullscreen"
+			></canvas>
+			<div v-if="error" class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/75 p-4 text-center text-white backdrop-blur-xs">
+				<span role="alert" class="text-sm">{{ error }}</span>
+				<NButton size="small" type="primary" @click="reload">重新加载素材</NButton>
 			</div>
-			<div v-else-if="loading" class="pointer-events-none absolute inset-0 grid place-items-center bg-black/40" role="status" aria-label="正在加载视频">
+			<div v-else-if="loading" class="pointer-events-none absolute inset-0 grid place-items-center bg-black/45 backdrop-blur-[1px]" role="status" aria-label="正在加载视频">
 				<NSpin size="small" />
 			</div>
 		</div>
@@ -395,7 +455,15 @@
 					<PauseRound v-else />
 				</template>
 			</NButton>
-			<div class="timeline">
+			<div
+				class="timeline"
+				@pointerenter="updateTimelineHover"
+				@pointermove="updateTimelineHover"
+				@pointerleave="clearTimelineHover"
+			>
+				<div v-if="tooltipTime !== undefined && !disabled && duration > 0" class="seek-tooltip" :style="{ left: `clamp(24px, ${tooltipPercent}%, calc(100% - 24px))` }" aria-hidden="true">
+					{{ formatTime(tooltipTime, showHours) }}
+				</div>
 				<div class="seek-track" aria-hidden="true">
 					<span v-for="({ start, end }, index) in buffered" :key="index" class="buffered" :style="{ left: `${percent(start)}%`, width: `${percent(end) - percent(start)}%` }"></span>
 					<span class="played" :style="{ width: `${percent(displayedTime)}%` }"></span>
@@ -404,7 +472,7 @@
 					class="seek-input"
 					type="range"
 					aria-label="播放进度"
-					:aria-valuetext="formatTime(displayedTime)"
+					:aria-valuetext="formatTime(displayedTime, showHours)"
 					:disabled="disabled || !duration"
 					min="0"
 					:max="duration"
@@ -416,11 +484,13 @@
 			</div>
 			<div class="transport-actions">
 				<NButton quaternary size="tiny" class="time-label" :disabled title="切换已播放和剩余时间" @click="showRemainingTime = !showRemainingTime">
-					{{ showRemainingTime ? `−${formatTime(duration - displayedTime)}` : formatTime(displayedTime) }} / {{ formatTime(duration) }}
+					<span class="time-current">{{ showRemainingTime ? `−${formatTime(Math.max(duration - displayedTime, 0), showHours)}` : formatTime(displayedTime, showHours) }}</span>
+					<span class="time-divider" aria-hidden="true">/</span>
+					<span class="time-duration">{{ formatTime(duration, showHours) }}</span>
 				</NButton>
 				<NPopover v-if="qualityItems.length" v-model:show="qualityMenu" trigger="click" placement="top-end" :to="false" :showArrow="false">
 					<template #trigger>
-						<NButton quaternary size="tiny" :disabled="loading || !!error && !qualityItems.some(item => !item.track)" aria-label="画质" :aria-expanded="qualityMenu">
+						<NButton quaternary size="tiny" class="quality-trigger" :disabled="loading || !!error && !qualityItems.some(item => !item.track)" aria-label="画质" :aria-expanded="qualityMenu">
 							{{ selectedHeight ? `${selectedHeight}P` : "画质" }}
 						</NButton>
 					</template>
@@ -445,8 +515,19 @@
 				</NPopover>
 				<NPopover v-model:show="speedMenu" trigger="click" placement="top-end" :to="false" :showArrow="false">
 					<template #trigger>
-						<NButton quaternary circle size="small" :type="rate === 1 ? 'default' : 'primary'" :disabled aria-label="播放倍速" :aria-expanded="speedMenu" :title="`播放倍速 ${rate}×`">
-							<template #icon><SpeedRound /></template>
+						<NButton
+							quaternary
+							:circle="rate === 1"
+							:size="rate === 1 ? 'small' : 'tiny'"
+							:class="{ 'speed-trigger': rate !== 1 }"
+							:type="rate === 1 ? 'default' : 'primary'"
+							:disabled
+							aria-label="播放倍速"
+							:aria-expanded="speedMenu"
+							:title="`播放倍速 ${rate}×`"
+						>
+							<template v-if="rate === 1" #icon><SpeedRound /></template>
+							<span v-if="rate !== 1">{{ rate }}×</span>
 						</NButton>
 					</template>
 					<div class="rate-options" role="group" aria-label="倍速档位">
@@ -466,20 +547,25 @@
 					</div>
 				</NPopover>
 				<div class="volume">
-					<NButton quaternary circle size="small" :disabled :aria-pressed="muted" :aria-label="muted ? '取消静音' : '静音'" :title="muted ? '取消静音' : '静音'" @click="toggleMute">
+					<NButton quaternary circle size="small" :disabled :aria-pressed="muted || volume === 0" :aria-label="muted || volume === 0 ? '取消静音' : '静音'" :title="muted || volume === 0 ? '取消静音' : '静音'" @click="toggleMute">
 						<template #icon>
-							<VolumeOffRound v-if="muted" />
+							<VolumeOffRound v-if="muted || volume === 0" />
+							<VolumeDownRound v-else-if="volume < 0.5" />
 							<VolumeUpRound v-else />
 						</template>
 					</NButton>
-					<div v-if="!disabled" class="volume-popover">
-						<input type="range" aria-label="音量" :aria-valuetext="`${volumePercent}%`" min="0" max="1" step="0.01" :value="muted ? 0 : volume" @input="changeVolume(readSlider($event))" />
-						<span>{{ volumePercent }}%</span>
+					<div v-if="!disabled" class="volume-popover-wrap">
+						<div class="volume-popover">
+							<div class="volume-slider">
+								<div class="volume-track" aria-hidden="true">
+									<span class="volume-fill" :style="{ width: `${volumePercent}%` }"></span>
+								</div>
+								<input class="volume-input" type="range" aria-label="音量" :aria-valuetext="`${volumePercent}%`" min="0" max="1" step="0.01" :value="muted ? 0 : volume" @input="changeVolume(readSlider($event))" />
+							</div>
+							<span class="volume-percent">{{ volumePercent }}%</span>
+						</div>
 					</div>
 				</div>
-				<NButton v-if="canShowDanmaku" quaternary circle size="small" :disabled :type="showDanmaku ? 'primary' : 'default'" :aria-pressed="showDanmaku" aria-label="弹幕" title="弹幕" @click="showDanmaku = !showDanmaku">
-					<template #icon><NotesRound /></template>
-				</NButton>
 				<NButton quaternary circle size="small" :disabled :aria-label="fullscreen ? '退出全屏' : '全屏'" :title="fullscreen ? '退出全屏' : '全屏'" @click="toggleFullscreen">
 					<template #icon>
 						<FullscreenExitRound v-if="fullscreen" />
@@ -494,6 +580,19 @@
 <style scoped>
 	.review-player {
 		container: playback / inline-size;
+		border: 1px solid var(--player-line);
+		border-radius: 8px;
+		background: var(--player-panel);
+		outline: none;
+	}
+
+	.review-player:focus-visible {
+		outline: 2px solid var(--player-accent);
+		outline-offset: 2px;
+	}
+
+	.review-surface {
+		border-radius: 7px 7px 0 0;
 	}
 
 	.review-controls,
@@ -506,14 +605,18 @@
 	}
 
 	.review-controls {
-		gap: 4px;
-		min-height: 38px;
-		padding: 2px 4px;
-		border: 1px solid var(--player-line);
-		border-top: 0;
-		border-radius: 0 0 4px 4px;
+		gap: 8px;
+		min-height: 44px;
+		padding: 6px 10px;
+		border-top: 1px solid var(--player-line);
+		border-radius: 0 0 7px 7px;
 		background: var(--player-panel);
 		color: var(--player-text);
+	}
+
+	.transport-actions {
+		gap: 4px;
+		flex-shrink: 0;
 	}
 
 	.timeline {
@@ -522,43 +625,67 @@
 		min-width: 0;
 	}
 
+	.seek-tooltip {
+		position: absolute;
+		bottom: calc(100% + 6px);
+		z-index: 2;
+		padding: 2px 6px;
+		border-radius: 4px;
+		background: rgb(0 0 0 / 82%);
+		color: #fff;
+		font-size: 11px;
+		font-weight: 500;
+		font-variant-numeric: tabular-nums;
+		line-height: 1.4;
+		white-space: nowrap;
+		transform: translateX(-50%);
+		pointer-events: none;
+		box-shadow: 0 2px 6px rgb(0 0 0 / 25%);
+	}
+
 	.seek-track {
 		position: absolute;
 		inset: 50% 6px auto;
-		height: 5px;
+		height: 4px;
 		overflow: hidden;
 		transform: translateY(-50%);
-		border-radius: 4px;
-		background: var(--player-line);
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--player-text) 16%, transparent);
 		pointer-events: none;
+		transition: height 0.15s ease;
+	}
+
+	.timeline:is(:hover, :focus-within) .seek-track {
+		height: 6px;
 	}
 
 	.seek-track span {
 		position: absolute;
 		inset-block: 0;
-		background: var(--player-accent);
 	}
 
 	.buffered {
-		opacity: 0.35;
+		background: color-mix(in srgb, var(--player-accent) 32%, transparent);
 	}
 
 	.played {
 		left: 0;
-	}
-
-	input[type="range"] {
-		accent-color: var(--player-accent);
+		background: var(--player-accent);
 	}
 
 	.seek-input {
 		position: relative;
 		display: block;
 		width: 100%;
-		height: 20px;
+		height: 22px;
+		margin: 0;
 		appearance: none;
 		background: transparent;
 		cursor: pointer;
+	}
+
+	.seek-input:disabled {
+		cursor: not-allowed;
 	}
 
 	.seek-input::-webkit-slider-thumb {
@@ -568,7 +695,13 @@
 		border: 2px solid var(--player-panel);
 		border-radius: 50%;
 		background: var(--player-accent);
-		box-shadow: 0 0 0 1px var(--player-line);
+		box-shadow: 0 1px 3px rgb(0 0 0 / 28%);
+		transition: transform 0.15s ease, box-shadow 0.15s ease;
+	}
+
+	.seek-input:not(:disabled):is(:hover, :active, :focus-visible)::-webkit-slider-thumb {
+		transform: scale(1.15);
+		box-shadow: 0 0 0 4px color-mix(in srgb, var(--player-accent) 22%, transparent);
 	}
 
 	.seek-input::-moz-range-thumb {
@@ -578,15 +711,53 @@
 		border: 2px solid var(--player-panel);
 		border-radius: 50%;
 		background: var(--player-accent);
+		box-shadow: 0 1px 3px rgb(0 0 0 / 28%);
+		transition: transform 0.15s ease, box-shadow 0.15s ease;
+	}
+
+	.seek-input:not(:disabled):is(:hover, :active, :focus-visible)::-moz-range-thumb {
+		transform: scale(1.15);
+		box-shadow: 0 0 0 4px color-mix(in srgb, var(--player-accent) 22%, transparent);
 	}
 
 	.time-label {
+		height: 28px;
+		padding: 0 8px;
+		border-radius: 6px;
+		font-size: 12px;
+		font-weight: 500;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+
+	.time-current {
+		color: var(--player-text-strong);
+	}
+
+	.time-divider {
+		margin: 0 3px;
+		color: var(--player-text-muted);
+		opacity: 0.7;
+	}
+
+	.time-duration {
+		color: var(--player-text-muted);
+	}
+
+	.quality-trigger,
+	.speed-trigger {
+		height: 28px;
+		padding: 0 8px;
+		border-radius: 6px;
+		font-size: 12px;
+		font-weight: 600;
 		font-variant-numeric: tabular-nums;
 	}
 
 	.quality-options {
 		display: grid;
-		min-width: 162px;
+		gap: 2px;
+		min-width: 172px;
 	}
 
 	.quality-options :deep(.n-button__content) {
@@ -600,53 +771,124 @@
 	}
 
 	.quality-option > :last-child {
+		color: var(--player-text-muted);
 		font-size: 12px;
+		font-variant-numeric: tabular-nums;
 	}
 
 	.rate-options {
 		display: grid;
 		grid-template-columns: repeat(5, 1fr);
+		gap: 4px;
 	}
 
 	.pitch-option {
-		margin-top: 6px;
-		padding: 6px 8px 0;
+		margin-top: 8px;
+		padding: 8px 6px 2px;
 		border-top: 1px solid var(--player-line);
+		font-size: 12px;
 	}
 
 	.volume {
 		position: relative;
 	}
 
-	.volume-popover {
+	.volume-popover-wrap {
 		position: absolute;
 		right: 0;
 		bottom: 100%;
-		z-index: 1;
-		gap: 6px;
+		z-index: 3;
+		padding-bottom: 8px;
+		opacity: 0;
 		visibility: hidden;
-		width: 144px;
-		padding: 6px 8px;
+		transform: translateY(4px);
+		transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s ease;
+	}
+
+	.volume:is(:hover, :focus-within) .volume-popover-wrap {
+		opacity: 1;
+		visibility: visible;
+		transform: translateY(0);
+	}
+
+	.volume-popover {
+		gap: 8px;
+		width: 156px;
+		padding: 8px 10px;
 		border: 1px solid var(--player-line);
-		border-radius: 6px;
-		background: var(--player-panel);
-		font-size: 11px;
+		border-radius: 8px;
+		background: var(--player-popover);
+		box-shadow: var(--player-shadow);
+		color: var(--player-text);
+		font-size: 12px;
 		font-variant-numeric: tabular-nums;
 	}
 
-	.volume-popover input {
+	.volume-slider {
+		position: relative;
 		flex: 1;
 		min-width: 0;
 	}
 
-	.volume:is(:hover, :focus-within) .volume-popover {
-		visibility: visible;
+	.volume-track {
+		position: absolute;
+		inset: 50% 0 auto;
+		height: 4px;
+		overflow: hidden;
+		transform: translateY(-50%);
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--player-text) 16%, transparent);
+		pointer-events: none;
 	}
 
-	@container playback (max-width: 430px) {
+	.volume-fill {
+		position: absolute;
+		inset-block: 0;
+		left: 0;
+		background: var(--player-accent);
+	}
+
+	.volume-input {
+		position: relative;
+		display: block;
+		width: 100%;
+		height: 18px;
+		margin: 0;
+		appearance: none;
+		background: transparent;
+		cursor: pointer;
+	}
+
+	.volume-input::-webkit-slider-thumb {
+		width: 11px;
+		height: 11px;
+		appearance: none;
+		border: 2px solid var(--player-popover);
+		border-radius: 50%;
+		background: var(--player-accent);
+		box-shadow: 0 1px 3px rgb(0 0 0 / 28%);
+	}
+
+	.volume-input::-moz-range-thumb {
+		box-sizing: border-box;
+		width: 11px;
+		height: 11px;
+		border: 2px solid var(--player-popover);
+		border-radius: 50%;
+		background: var(--player-accent);
+		box-shadow: 0 1px 3px rgb(0 0 0 / 28%);
+	}
+
+	.volume-percent {
+		min-width: 34px;
+		color: var(--player-text-muted);
+		text-align: right;
+	}
+
+	@container playback (max-width: 520px) {
 		.review-controls {
 			flex-wrap: wrap;
-			row-gap: 0;
+			row-gap: 4px;
 		}
 
 		.timeline {
@@ -666,6 +908,8 @@
 	.review-player:fullscreen {
 		display: flex;
 		flex-direction: column;
+		border: 0;
+		border-radius: 0;
 		background: #000;
 	}
 
@@ -673,5 +917,11 @@
 		flex: 1;
 		min-height: 0;
 		aspect-ratio: auto;
+		border-radius: 0;
+	}
+
+	.review-player:fullscreen .review-controls {
+		padding: 8px 16px;
+		border-radius: 0;
 	}
 </style>
