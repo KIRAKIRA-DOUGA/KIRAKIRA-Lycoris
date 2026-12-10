@@ -244,37 +244,50 @@
 						<NButton v-if="source === 'pool'" type="primary" size="small" :loading="busy" @click="next">抽取下一条</NButton>
 					</NSpace>
 				</NAlert>
-				<div class="grid items-start gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(22rem,1fr)]">
-					<div class="space-y-4">
-						<NCard size="small" title="分 P 预览">
-							<VideoReviewPlayer
-								v-if="pickedPart && detail.permissions.preview && !stale && !leaseExpired"
-								:key="`${pickedPart.partId}:${slot}:${detail.video.reviewVersion}:${versionKey}`"
-								:videoId
-								:partId="pickedPart.partId"
-								:assetSlot="slot"
-								:reviewVersion="detail.video.reviewVersion"
-								:serverNow
-								@invalidated="invalidate"
-							/>
-							<NEmpty v-else :description="stale || leaseExpired ? '请刷新后重新播放' : '当前没有可预览的素材'" class="my-5" />
-							<NSpace v-if="pickedPart?.pendingAssetStatus === 'pending'" class="mt-4" :wrapItem="false">
+				<div class="grid items-start gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(22rem,1fr)] xl:grid-rows-[auto_1fr]">
+					<NCard class="min-w-0" size="small" title="分 P 预览">
+						<VideoReviewPlayer
+							v-if="pickedPart && detail.permissions.preview && !stale && !leaseExpired"
+							:key="`${pickedPart.partId}:${slot}:${detail.video.reviewVersion}:${versionKey}`"
+							:videoId
+							:partId="pickedPart.partId"
+							:assetSlot="slot"
+							:reviewVersion="detail.video.reviewVersion"
+							:serverNow
+							:tiers="slot === 'pending' ? pickedPart.pendingTiers : pickedPart.tiers"
+							:canShowDanmaku="slot === 'current' && detail.video.reviewStatus === 'approved' && pickedPart.reviewStatus === 'approved'"
+							@invalidated="invalidate"
+						/>
+						<NEmpty v-else :description="stale || leaseExpired ? '请刷新后重新播放' : '当前没有可预览的素材'" class="my-5" />
+					</NCard>
+					<div class="min-w-0 space-y-4 xl:col-start-2 xl:row-span-2 xl:row-start-1">
+						<NCard size="small" title="分 P 列表" role="region" aria-label="分 P 列表">
+							<NSpace v-if="pickedPart?.pendingAssetStatus === 'pending'" :wrapItem="false">
 								<NButton size="small" :type="slot === 'current' ? 'primary' : 'default'" @click="slot = 'current'">当前视频源</NButton>
 								<NButton size="small" :type="slot === 'pending' ? 'primary' : 'default'" @click="slot = 'pending'">换源修订</NButton>
 							</NSpace>
 							<NP v-if="pickedPart">
 								<NText depth="3">转码档位 {{ formatTiers(slot === 'pending' ? pickedPart.pendingTiers : pickedPart.tiers) || '—' }}</NText>
 							</NP>
-							<NSpace vertical class="mt-4" :wrapItem="false">
+							<NEmpty v-if="!detail.video.videoPart.length" description="暂无分 P" />
+							<NSpace v-else vertical class="max-h-72 overflow-y-auto" :wrapItem="false">
 								<div v-for="(part, index) in detail.video.videoPart" :key="part.partId">
-									<NSpace align="center" :wrapItem="false">
-										<NButton size="small" :secondary="playerPart === part.partId" :type="playerPart === part.partId ? 'primary' : 'default'" @click="choosePart(part, detail.targets.partSourceIds.includes(part.partId))">
-											P{{ index + 1 }} {{ part.videoPartTitle || '未命名分 P' }}
+									<div class="flex flex-wrap items-center gap-2">
+										<NButton
+											size="small"
+											class="max-w-full [&_.n-button__content]:min-w-0"
+											:secondary="playerPart === part.partId"
+											:type="playerPart === part.partId ? 'primary' : 'default'"
+											:aria-pressed="playerPart === part.partId"
+											:title="part.videoPartTitle"
+											@click="choosePart(part, detail.targets.partSourceIds.includes(part.partId))"
+										>
+											<span class="truncate">P{{ index + 1 }} {{ part.videoPartTitle || '未命名分 P' }}</span>
 										</NButton>
 										<NTag size="small" :type="part.reviewStatus === 'approved' ? 'success' : part.reviewStatus === 'rejected' ? 'error' : 'warning'">{{ videoReviewStatusLabels[part.reviewStatus] }}</NTag>
 										<NTag v-if="part.processingState === 'failed' || part.pendingProcessingState === 'failed'" size="small" type="error">转码失败</NTag>
 										<NTag v-if="part.pendingAssetStatus" size="small" :type="part.pendingAssetStatus === 'pending' ? 'warning' : 'error'">{{ part.pendingAssetStatus === 'pending' ? '换源待审' : '换源打回' }}</NTag>
-									</NSpace>
+									</div>
 									<NP v-if="part.pendingTitle !== undefined" class="mb-0">
 										<NTag size="small" type="warning">待审标题</NTag> {{ part.pendingTitle }}
 									</NP>
@@ -285,9 +298,6 @@
 								</div>
 							</NSpace>
 						</NCard>
-						<VideoReviewHistory :key="`history:${versionKey}`" :detail :disabled="contextUnavailable || loading" @invalidated="invalidate" />
-					</div>
-					<div class="space-y-4">
 						<VideoReviewMetadata :video="detail.video" />
 						<VideoReviewDecisionPanel
 							v-if="detail.permissions.decide && foundTask && !ownVideo && !complete"
@@ -306,6 +316,9 @@
 								释放后，本次领取将结束。
 							</NPopconfirm>
 						</NCard>
+					</div>
+					<div class="min-w-0 xl:col-start-1 xl:row-start-2">
+						<VideoReviewHistory :key="`history:${versionKey}`" :detail :disabled="contextUnavailable || loading" @invalidated="invalidate" />
 					</div>
 				</div>
 			</template>
