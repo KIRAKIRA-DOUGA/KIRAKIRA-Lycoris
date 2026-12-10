@@ -27,6 +27,7 @@
 			...targets.metadata ? [{ target: "metadata" as const, label: "元数据修订" }] : [],
 			...targets.targetPartIds.map(id => ({ target: `part:${id}` as const, label: titleOf(id) })),
 			...targets.partSourceIds.map(id => ({ target: `partSource:${id}` as const, label: `${titleOf(id)} · 换源修订` })),
+			...(targets.partTitleIds ?? []).map(id => ({ target: `partTitle:${id}` as const, label: `${titleOf(id)} · 标题修订` })),
 		];
 	});
 	const rows = computed(() => {

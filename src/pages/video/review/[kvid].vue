@@ -31,7 +31,8 @@
 	const loading = ref(false);
 	const busy = ref(false);
 	const heartbeatBusy = ref(false);
-	const complete = ref(false);
+	const completedVersion = ref<number>();
+	const complete = computed(() => completedVersion.value !== undefined && completedVersion.value === detail.value?.video.reviewVersion);
 	const error = ref("");
 	const stale = ref("");
 	const renewalNotice = ref("");
@@ -47,7 +48,7 @@
 	const pickedPart = computed(() => detail.value?.video.videoPart.find(part => part.partId === playerPart.value));
 	const foundTask = computed(() => {
 		const targets = detail.value?.targets;
-		return !!targets && (!!targets.targetPartIds.length || targets.metadata || !!targets.partSourceIds.length || detail.value?.video.reviewStatus === "pending");
+		return !!targets && (!!targets.targetPartIds.length || targets.metadata || !!targets.partSourceIds.length || !!targets.partTitleIds?.length || detail.value?.video.reviewStatus === "pending");
 	});
 	const requiredContextMissing = computed(() => source.value === "pool" && !detail.value?.claim || source.value === "highlight" && !detail.value?.video.isHighlighted);
 	const contextUnavailable = computed(() => !!stale.value || leaseExpired.value || requiredContextMissing.value);
@@ -77,14 +78,16 @@
 		try {
 			const result = await getVideoReviewDetail(videoId.value);
 			if (destroyed || seq !== loadSequence) return;
+			if (result.video.reviewVersion !== completedVersion.value) completedVersion.value = undefined;
 			detail.value = result;
 			stale.value = "";
 			renewalNotice.value = "";
 			versionKey.value++;
 			updateTime(result.serverTime);
 			const part = result.video.videoPart.find(item => item.partId === playerPart.value);
-			const fallback = part ?? result.video.videoPart.find(item => result.targets.targetPartIds.includes(item.partId) || result.targets.partSourceIds.includes(item.partId))
-				?? result.video.videoPart[0];
+			const { targetPartIds, partSourceIds, partTitleIds } = result.targets;
+			const fallback = part ?? result.video.videoPart.find(({ partId }) =>
+				targetPartIds.includes(partId) || partSourceIds.includes(partId) || partTitleIds?.includes(partId)) ?? result.video.videoPart[0];
 			if (fallback) choosePart(fallback, part && slot.value === "pending" || !part && result.targets.partSourceIds.includes(fallback.partId));
 			else playerPart.value = undefined;
 		} catch (cause) {
@@ -108,8 +111,8 @@
 		busy.value = true;
 		error.value = "";
 		try {
-			await write("review/decide", { ...context(detail.value), decisions });
-			complete.value = true;
+			const result = await write("review/decide", { ...context(detail.value), decisions });
+			completedVersion.value = result.reviewVersion;
 			message.success("审核决策已提交");
 			await load();
 		} catch (cause) {
@@ -161,7 +164,7 @@
 		try {
 			const result = await write("review/pool/claim", {});
 			if (result.claim.videoId === videoId.value) {
-				complete.value = false;
+				completedVersion.value = undefined;
 				await load();
 			} else
 				await router.push(reviewRoute(result.claim.videoId, "pool"));
@@ -255,7 +258,7 @@
 								@invalidated="invalidate"
 							/>
 							<NEmpty v-else :description="stale || leaseExpired ? '请刷新后重新播放' : '当前没有可预览的素材'" class="my-5" />
-							<NSpace v-if="pickedPart?.pendingAssetStatus" class="mt-4" :wrapItem="false">
+							<NSpace v-if="pickedPart?.pendingAssetStatus === 'pending'" class="mt-4" :wrapItem="false">
 								<NButton size="small" :type="slot === 'current' ? 'primary' : 'default'" @click="slot = 'current'">当前视频源</NButton>
 								<NButton size="small" :type="slot === 'pending' ? 'primary' : 'default'" @click="slot = 'pending'">换源修订</NButton>
 							</NSpace>
@@ -265,13 +268,16 @@
 							<NSpace vertical class="mt-4" :wrapItem="false">
 								<div v-for="(part, index) in detail.video.videoPart" :key="part.partId">
 									<NSpace align="center" :wrapItem="false">
-										<NButton size="small" :secondary="playerPart === part.partId" :type="playerPart === part.partId ? 'primary' : 'default'" @click="choosePart(part)">
+										<NButton size="small" :secondary="playerPart === part.partId" :type="playerPart === part.partId ? 'primary' : 'default'" @click="choosePart(part, detail.targets.partSourceIds.includes(part.partId))">
 											P{{ index + 1 }} {{ part.videoPartTitle || '未命名分 P' }}
 										</NButton>
 										<NTag size="small" :type="part.reviewStatus === 'approved' ? 'success' : part.reviewStatus === 'rejected' ? 'error' : 'warning'">{{ videoReviewStatusLabels[part.reviewStatus] }}</NTag>
 										<NTag v-if="part.processingState === 'failed' || part.pendingProcessingState === 'failed'" size="small" type="error">转码失败</NTag>
 										<NTag v-if="part.pendingAssetStatus" size="small" :type="part.pendingAssetStatus === 'pending' ? 'warning' : 'error'">{{ part.pendingAssetStatus === 'pending' ? '换源待审' : '换源打回' }}</NTag>
 									</NSpace>
+									<NP v-if="part.pendingTitle !== undefined" class="mb-0">
+										<NTag size="small" type="warning">待审标题</NTag> {{ part.pendingTitle }}
+									</NP>
 									<NP v-if="part.rejectReasonCodes?.length || part.rejectReasonDetail" class="mb-0">
 										{{ describeReviewReason({ reasonCodes: part.rejectReasonCodes, reasonDetail: part.rejectReasonDetail, reasonSnapshot: part.rejectReasonSnapshot }) }}
 									</NP>

@@ -1,23 +1,32 @@
 <script setup lang="ts">
-	import type shaka from "shaka-player";
-	import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+	import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 	import { refreshReviewAsset, reviewContextChanged, reviewErrorMessage, VideoReviewError } from "api/Video/VideoReviewController";
 	import type { AssetSlot, VideoReviewAssetLink } from "api/Video/VideoReviewDto";
-
-	interface PlaybackState {
-		time: number;
-		paused: boolean;
-		rate: number;
-	}
+	import {
+		createPlaybackEngine, getPlaybackEngineKind, getPlaybackErrorReason, isRecoverablePlaybackError,
+		type PlaybackEngine, type PlaybackMedia, type PlaybackTrack,
+	} from "helpers/player";
 
 	const props = defineProps<{ videoId: number; partId: string; assetSlot: AssetSlot; reviewVersion: number; serverNow: number }>();
 	const emit = defineEmits<{ invalidated: [message: string] }>();
-	const media = ref<HTMLVideoElement>();
+
+	const root = ref<HTMLElement>();
+	const video = ref<HTMLVideoElement>();
+	const canvas = ref<HTMLCanvasElement>();
+	const canvasKey = ref(0);
+	const engine = shallowRef<PlaybackEngine>();
+	const playback = computed(() => engine.value?.media);
 	const loading = ref(true);
 	const error = ref("");
+	const paused = ref(true);
+	const currentTime = ref(0);
+	const duration = ref(0);
+	const seekPreview = ref<number>();
+	const volume = ref(1);
+	const muted = ref(false);
 	const rate = ref(1);
 	const rates = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
-	const tracks = ref<shaka.extern.Track[]>([]);
+	const tracks = shallowRef<PlaybackTrack[]>([]);
 	const qualityId = ref(-1);
 	const qualityOptions = computed(() => [
 		{ label: "自动画质", value: -1 },
@@ -26,89 +35,125 @@
 			value: track.id,
 		})),
 	]);
-	let player: shaka.Player | undefined;
-	let teardown: Promise<void> | undefined;
+	const playbackErrors = {
+		unsupported: "当前浏览器不支持此视频格式或 AV1 软解。",
+		network: "网络请求失败，请重试。",
+		forbidden: "素材访问被拒绝（401/403）。",
+		reclaimed: "此视频素材已回收。",
+		manifest: "无法读取或解析播放清单。",
+		media: "视频播放失败，请重试。",
+	};
+
 	let destroyed = false;
 	let loadingAsset = false;
 	let retryUsed = false;
 	let timer: number | undefined;
 	let expiresAt: number | undefined;
-	let pendingState: PlaybackState | undefined;
+	let disposeListeners: (() => void) | undefined;
+	let teardown: Promise<void> | undefined;
+	let resume: { time: number; shouldPlay: boolean } | undefined;
 
-	function stopMedia() {
-		window.clearTimeout(timer);
-		media.value?.pause();
-		tracks.value = [];
-		if (player) {
-			player.removeEventListener("error", handleStreamError);
-			teardown = player.destroy().catch(() => {});
-			player = undefined;
-		}
+	function updateProgress() {
+		const media = playback.value;
+		if (!media) return;
+		currentTime.value = Number.isFinite(media.currentTime) ? media.currentTime : 0;
+		duration.value = Number.isFinite(media.duration) ? media.duration : 0;
+		paused.value = media.paused;
 	}
 
-	function fail(message: string) {
-		stopMedia();
-		error.value = message;
+	function markReady() {
+		retryUsed = false;
+		updateProgress();
 	}
 
-	function snapshot(element: HTMLVideoElement): PlaybackState {
-		return pendingState ?? {
-			time: Number.isFinite(element.currentTime) ? element.currentTime : 0,
-			paused: element.paused,
-			rate: rate.value,
+	function listenToPlayer(player: PlaybackEngine) {
+		const media = player.media;
+		const progressEvents = ["timeupdate", "durationchange", "play", "pause", "ended", "seeked"];
+		const readyEvents = ["canplay", "loadedmetadata"];
+		for (const event of progressEvents) media.addEventListener(event, updateProgress);
+		for (const event of readyEvents) media.addEventListener(event, markReady);
+		const offError = player.on("error", handlePlaybackError);
+		const offTracks = player.on("trackschanged", updated => tracks.value = updated);
+		disposeListeners = () => {
+			for (const event of progressEvents) media.removeEventListener(event, updateProgress);
+			for (const event of readyEvents) media.removeEventListener(event, markReady);
+			offError();
+			offTracks();
 		};
 	}
 
-	function restore(element: HTMLVideoElement, state: PlaybackState) {
-		const duration = element.duration;
-		if (state.time > 0) element.currentTime = Number.isFinite(duration) ? Math.min(state.time, duration) : state.time;
-		element.playbackRate = state.rate;
-		if (!state.paused) void element.play().catch(() => {});
+	function stopMedia() {
+		window.clearTimeout(timer);
+		const player = engine.value;
+		if (!player) return;
+		disposeListeners?.();
+		disposeListeners = undefined;
+		player.media.pause();
+		engine.value = undefined;
+		tracks.value = [];
+		paused.value = true;
+		if (player.kind === "soft") canvasKey.value++;
+		teardown = player.destroy().catch(() => {});
+	}
+
+	function fail(cause: unknown) {
+		if (!isRecoverablePlaybackError(cause)) stopMedia();
+		const reason = getPlaybackErrorReason(cause);
+		error.value = reason === "reclaimed" || reason === "forbidden" || !(cause instanceof VideoReviewError)
+			? playbackErrors[reason]
+			: reviewErrorMessage(cause);
+		if (reviewContextChanged(cause)) emit("invalidated", error.value);
+	}
+
+	function snapshot(media?: PlaybackMedia) {
+		return {
+			time: currentTime.value,
+			shouldPlay: media ? !media.paused && !media.ended : false,
+		};
 	}
 
 	function changeQuality(value: number) {
 		qualityId.value = value;
+		const player = engine.value;
 		if (!player) return;
 		const track = tracks.value.find(option => option.id === value);
-		player.configure({ abr: { enabled: !track } });
-		if (track) player.selectVariantTrack(track, true);
+		player.setAutoQuality(!track);
+		if (track) player.selectTrack(track, true);
 	}
 
-	function handleStreamError(event: Event) {
-		const detail = (event as CustomEvent<{ data?: unknown[] }>).detail;
-		const denied = detail?.data?.includes(401) || detail?.data?.includes(403);
-		playbackFailed(!!denied);
-	}
-
-	async function loadSource(element: HTMLVideoElement, signed: VideoReviewAssetLink, state: PlaybackState) {
-		await teardown;
+	async function loadSource(signed: VideoReviewAssetLink, state: ReturnType<typeof snapshot>) {
+		const kind = await getPlaybackEngineKind(signed.link, signed.format);
 		if (destroyed) return;
-		const mimeType = signed.format === "mp4" ? "video/mp4" : "application/dash+xml";
-		if (signed.format === "mp4" && !element.canPlayType(mimeType))
-			throw new VideoReviewError("PLAYBACK_UNSUPPORTED", "当前浏览器无法播放 MP4。");
+		if (engine.value && engine.value.kind !== kind) stopMedia();
+		await teardown;
+		await nextTick();
+		if (destroyed || !video.value || !canvas.value) return;
+		let player = engine.value;
 		if (!player) {
-			const shakaModule = (await import("shaka-player")).default;
-			if (destroyed) return;
-			shakaModule.polyfill.installAll();
-			if (signed.format === "dash" && !shakaModule.Player.isBrowserSupported())
-				throw new VideoReviewError("DASH_UNSUPPORTED", "当前浏览器无法播放 DASH。");
-			const instance = new shakaModule.Player();
-			player = instance;
-			instance.addEventListener("error", handleStreamError);
-			await instance.attach(element, false);
+			player = await createPlaybackEngine({ video: video.value, canvas: canvas.value }, { autoQuality: qualityId.value === -1 }, signed.link, signed.format);
+			if (destroyed) {
+				await player.destroy();
+				return;
+			}
+			engine.value = player;
+			listenToPlayer(player);
 		}
-		if (destroyed || !player) return;
-		await player.load(signed.link, state.time, mimeType);
-		if (destroyed || !player) return;
-		if (signed.format === "dash") {
-			tracks.value = player.getVariantTracks();
-			changeQuality(tracks.value.some(track => track.id === qualityId.value) ? qualityId.value : -1);
-		} else {
-			tracks.value = [];
-			qualityId.value = -1;
+		const media = player.media;
+		media.pause();
+		await player.load(signed.link, state.time);
+		if (destroyed) return;
+		media.playbackRate = rate.value;
+		media.volume = volume.value;
+		media.muted = muted.value;
+		tracks.value = signed.format === "dash" ? player.getTracks() : [];
+		changeQuality(tracks.value.some(track => track.id === qualityId.value) ? qualityId.value : -1);
+		updateProgress();
+		if (!state.shouldPlay) return;
+		try {
+			await media.play();
+		} catch (cause) {
+			if (!(cause instanceof DOMException && cause.name === "NotAllowedError")) throw cause;
 		}
-		restore(element, state);
-		pendingState = undefined;
 	}
 
 	function scheduleRefresh() {
@@ -119,80 +164,118 @@
 		timer = window.setTimeout(() => void load(true), Math.min(2147483647, delay));
 	}
 
-	function canRetry(explicitDenial: boolean) {
-		return !retryUsed && (explicitDenial || !!expiresAt && expiresAt - props.serverNow < 60000);
+	function canRetry(cause: unknown) {
+		if (retryUsed || cause instanceof VideoReviewError) return false;
+		const reason = getPlaybackErrorReason(cause);
+		return reason === "forbidden" || reason === "network" && !!expiresAt && expiresAt - props.serverNow < 60000;
 	}
 
-	function playbackFailed(explicitDenial = false) {
-		if (destroyed || loading.value || error.value) return;
-		if (canRetry(explicitDenial)) {
+	function handlePlaybackError(cause: unknown) {
+		if (destroyed || loadingAsset || error.value || isRecoverablePlaybackError(cause)) return;
+		if (canRetry(cause)) {
 			retryUsed = true;
 			void load(true);
-		} else
-			fail("视频播放失败。请重试或检查转码状态。");
+		} else {
+			resume = snapshot(playback.value);
+			fail(cause);
+		}
 	}
 
-	async function load(preserve = false) {
-		const element = media.value;
-		if (!element || destroyed || loadingAsset) return;
+	async function load(preserve = false, allowRetry = true) {
+		if (destroyed || loadingAsset) return;
 		loadingAsset = true;
 		loading.value = true;
 		error.value = "";
+		seekPreview.value = undefined;
 		window.clearTimeout(timer);
 		let retry = false;
 		try {
 			const signed = await refreshReviewAsset(props.videoId, props.partId, props.assetSlot, props.reviewVersion);
 			if (destroyed) return;
-			const state = preserve ? snapshot(element) : { time: 0, paused: true, rate: rate.value };
+			resume = preserve ? resume ?? snapshot(playback.value) : { time: 0, shouldPlay: false };
 			expiresAt = signed.expiresAt;
-			pendingState = state;
-			await loadSource(element, signed, state);
+			await loadSource(signed, resume);
+			resume = undefined;
 			if (!destroyed) scheduleRefresh();
 		} catch (cause) {
 			if (destroyed) return;
-			const denied = cause instanceof VideoReviewError && (cause.status === 401 || cause.status === 403);
-			const changed = reviewContextChanged(cause) || denied;
-			if (changed) {
-				const message = reviewErrorMessage(cause);
-				fail(message);
-				emit("invalidated", message);
-			} else {
-				const streamError = cause as { data?: unknown[] };
-				retry = canRetry(!!streamError.data?.includes(401) || !!streamError.data?.includes(403));
-				if (retry) retryUsed = true;
-				else fail(cause instanceof VideoReviewError ? reviewErrorMessage(cause) : "视频加载失败。请重试或检查转码状态。");
-			}
+			retry = allowRetry && canRetry(cause);
+			if (retry) retryUsed = true;
+			else fail(cause);
 		} finally {
 			loadingAsset = false;
 			if (!destroyed) loading.value = false;
 		}
-		if (retry && !destroyed) void load(true);
+		if (retry && !destroyed) void load(true, false);
 	}
 
 	function reload() {
 		retryUsed = false;
-		pendingState = undefined;
-		void load();
+		void load(true);
+	}
+
+	async function togglePlayback() {
+		const media = playback.value;
+		if (!media || loading.value) return;
+		if (!media.paused) return media.pause();
+		try {
+			if (media.ended) media.currentTime = 0;
+			await media.play();
+		} catch (cause) {
+			handlePlaybackError(cause);
+		}
+	}
+
+	function seek(time: number) {
+		if (playback.value && duration.value > 0) playback.value.currentTime = Math.min(Math.max(time, 0), duration.value);
+		seekPreview.value = undefined;
+		updateProgress();
 	}
 
 	function changeRate(value: number) {
 		rate.value = value;
-		if (media.value) media.value.playbackRate = value;
-		if (pendingState) pendingState.rate = value;
+		if (playback.value) playback.value.playbackRate = value;
+	}
+
+	function changeVolume(value: number) {
+		volume.value = value;
+		muted.value = value === 0;
+		if (playback.value) {
+			playback.value.volume = value;
+			playback.value.muted = muted.value;
+		}
+	}
+
+	function toggleMute() {
+		muted.value = !muted.value;
+		if (playback.value) playback.value.muted = muted.value;
+	}
+
+	async function toggleFullscreen() {
+		if (document.fullscreenElement) await document.exitFullscreen();
+		else await root.value?.requestFullscreen?.();
+	}
+
+	function formatTime(value: number) {
+		const time = Math.floor(value);
+		return Math.floor(time / 60) + ":" + String(time % 60).padStart(2, "0");
+	}
+
+	function readSlider(event: Event) {
+		return (event.target as HTMLInputElement).valueAsNumber;
 	}
 
 	function handleKeys(event: KeyboardEvent) {
-		const element = media.value;
-		if (!element || loading.value || !!error.value || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
-		if (event.target !== event.currentTarget && event.target !== element) return;
+		const media = playback.value;
+		if (!media || loading.value || !!error.value || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+		if (event.target !== event.currentTarget && event.target !== video.value) return;
 		switch (event.key) {
 			case " ":
 				if (event.repeat) return;
-				if (element.paused) void element.play().catch(() => {});
-				else element.pause();
+				void togglePlayback();
 				break;
-			case "ArrowLeft": element.currentTime = Math.max(element.currentTime - 5, 0); break;
-			case "ArrowRight": element.currentTime = Math.min(element.currentTime + 5, Number.isFinite(element.duration) ? element.duration : Infinity); break;
+			case "ArrowLeft": seek(media.currentTime - 5); break;
+			case "ArrowRight": seek(media.currentTime + 5); break;
 			case "[": changeRate(rates[Math.max(0, rates.indexOf(rate.value) - 1)]); break;
 			case "]": changeRate(rates[Math.min(rates.length - 1, rates.indexOf(rate.value) + 1)]); break;
 			default: return;
@@ -208,17 +291,10 @@
 </script>
 
 <template>
-	<div tabindex="0" role="group" aria-label="审核播放器" @keydown="handleKeys">
-		<div class="relative aspect-video overflow-hidden rounded bg-black">
-			<video
-				ref="media"
-				class="h-full w-full"
-				controls
-				playsinline
-				preload="metadata"
-				aria-label="待审核视频"
-				@playing="retryUsed = false"
-			/>
+	<div ref="root" class="review-player" tabindex="0" role="group" aria-label="审核播放器" @keydown="handleKeys">
+		<div class="review-surface relative aspect-video overflow-hidden rounded bg-black">
+			<video v-show="engine?.kind !== 'soft'" ref="video" class="h-full w-full object-contain" crossorigin="anonymous" playsinline preload="metadata" aria-label="待审核视频"></video>
+			<canvas v-show="engine?.kind === 'soft'" :key="canvasKey" ref="canvas" class="h-full w-full object-contain" role="img" aria-label="待审核视频"></canvas>
 			<div v-if="loading" class="pointer-events-none absolute inset-0 grid place-items-center bg-black/40">
 				<NSpin size="small" />
 			</div>
@@ -229,7 +305,33 @@
 				<NButton size="small" @click="reload">重新加载素材</NButton>
 			</NSpace>
 		</NAlert>
-		<NSpace align="center" class="mt-3" :wrapItem="false">
+		<input
+			class="mt-3 w-full"
+			type="range"
+			aria-label="播放进度"
+			:disabled="loading || !duration"
+			min="0"
+			:max="duration"
+			step="0.01"
+			:value="seekPreview ?? currentTime"
+			@input="seekPreview = readSlider($event)"
+			@change="seek(readSlider($event))"
+		/>
+		<NSpace align="center" class="mt-2">
+			<NButton size="small" :disabled="loading || !playback" @click="togglePlayback">{{ paused ? "播放" : "暂停" }}</NButton>
+			<NText depth="3">{{ formatTime(seekPreview ?? currentTime) }} / {{ formatTime(duration) }}</NText>
+			<NButton size="small" :disabled="!playback" @click="toggleMute">{{ muted ? "取消静音" : "静音" }}</NButton>
+			<input
+				class="w-20"
+				type="range"
+				aria-label="音量"
+				min="0"
+				max="1"
+				step="0.01"
+				:value="muted ? 0 : volume"
+				:disabled="!playback"
+				@input="changeVolume(readSlider($event))"
+			/>
 			<NSelect
 				aria-label="播放倍速"
 				class="w-24"
@@ -247,7 +349,23 @@
 				:options="qualityOptions"
 				@update:value="changeQuality"
 			/>
-			<NText depth="3">空格播放/暂停 · ←/→ 跳转 5 秒 · [ / ] 调速</NText>
+			<NButton size="small" :disabled="!playback" @click="toggleFullscreen">全屏</NButton>
 		</NSpace>
 	</div>
 </template>
+
+<style scoped>
+	.review-player:fullscreen {
+		display: flex;
+		flex-direction: column;
+		padding: 1rem;
+		background: var(--color-slate-950);
+		color: white;
+	}
+
+	.review-player:fullscreen .review-surface {
+		flex: 1;
+		min-height: 0;
+		aspect-ratio: auto;
+	}
+</style>

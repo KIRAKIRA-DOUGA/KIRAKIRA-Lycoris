@@ -38,20 +38,18 @@
 	const logActions: Record<string, string> = {
 		approve: "通过",
 		reject: "打回",
-		mixed: "混合决策",
 		mixedDecision: "混合决策",
-		decide: "提交审核决策",
 		lock: "锁定",
 		unlock: "解锁",
 		highlight: "发起高亮",
 		unhighlight: "取消高亮",
 		claim: "领取",
 		release: "释放租约",
-		expire: "租约过期",
+		claimExpired: "租约过期",
 		resubmit: "重新提交",
+		discardRevision: "放弃修订",
 		delete: "删除稿件",
 		deleteSelf: "创作者删稿",
-		removePart: "移除分 P",
 		removeApprovedPart: "移除已通过的分 P",
 	};
 
@@ -109,7 +107,9 @@
 		const [type, partId] = target.split(":");
 		const index = props.detail.video.videoPart.findIndex(part => part.partId === partId);
 		const part = index < 0 ? "已移除的分 P" : `P${index + 1} ${props.detail.video.videoPart[index].videoPartTitle || ""}`.trim();
-		return type === "partSource" ? `${part}的换源修订` : part;
+		if (type === "partSource") return `${part}的换源修订`;
+		if (type === "partTitle") return `${part}的标题修订`;
+		return part;
 	}
 
 	async function postComment() {

@@ -2,8 +2,8 @@ import { fetchWithTimeout } from "api/tools/fetch";
 import { backendUri } from "api/tools/getCorrectUri";
 import { getUrlQuery } from "api/tools/url";
 import type {
-	AssetSlot, VideoReviewAssetLink, VideoReviewClaimResult, VideoReviewDetail, VideoReviewListFilter, VideoReviewPage,
-	VideoReviewPool, VideoReviewWrite, VideoReviewWrites,
+	AssetSlot, VideoReviewAssetLink, VideoReviewDetail, VideoReviewListFilter, VideoReviewPage,
+	VideoReviewPool, VideoReviewWrite, VideoReviewWriteResult, VideoReviewWrites,
 } from "./VideoReviewDto";
 
 const credentials: RequestInit = { credentials: "include" };
@@ -26,6 +26,7 @@ const errors: Record<string, string> = {
 	VIDEO_LOCKED: "稿件已锁定。请刷新查看当前状态。",
 	VIDEO_DELETED: "稿件已删除。",
 	PART_MISSING: "该分 P 已移除。请重新加载稿件。",
+	TARGETS_MISMATCH: "待审项目已变化。请重新加载稿件并重新选择审核决策。",
 	IDEMPOTENCY_CONFLICT: "此请求编号已用于不同的请求。",
 };
 
@@ -42,7 +43,6 @@ export function reviewErrorMessage(error: unknown) {
 export function reviewContextChanged(error: unknown) {
 	return error instanceof VideoReviewError && [
 		"VERSION_CONFLICT", "CLAIM_EXPIRED", "CLAIM_HELD", "HIGHLIGHT_CLOSED", "VIDEO_LOCKED", "VIDEO_DELETED", "PART_MISSING", "TARGETS_MISMATCH",
-		"ASSET_RECLAIMED",
 	].includes(error.code);
 }
 
@@ -92,8 +92,8 @@ export function createVideoReviewWriter() {
 	return async <Action extends VideoReviewWrite>(
 		action: Action,
 		body: VideoReviewWrites[Action],
-	): Promise<Action extends "review/pool/claim" | "review/pool/renew" ? VideoReviewClaimResult : object> => {
-		type Result = Action extends "review/pool/claim" | "review/pool/renew" ? VideoReviewClaimResult : object;
+	): Promise<VideoReviewWriteResult<Action>> => {
+		type Result = VideoReviewWriteResult<Action>;
 		const key = `${action}:${JSON.stringify(body)}`;
 		const requestId = pending.get(key) ?? crypto.randomUUID();
 		pending.set(key, requestId);

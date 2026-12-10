@@ -13,20 +13,17 @@
 		{ key: "copyright", label: "版权信息" },
 		{ key: "originalAuthor", label: "原作者" },
 		{ key: "originalLink", label: "原链接" },
+		{ key: "pushToFeed", label: "推送动态" },
+		{ key: "ensureOriginal", label: "原创声明" },
 	];
 	const comparison = computed(() => {
 		const { video } = props;
 		return fields.map(({ key, label }) => {
-			const online = video[key];
-			const pending = video.pendingRevision && key in video.pendingRevision ? video.pendingRevision[key] : online;
-			return { key, label, online, pending, changed: JSON.stringify(online) !== JSON.stringify(pending) };
+			const diff = video.metadataDiff?.find(entry => entry.field === key);
+			return { key, label, online: diff ? diff.current : video[key], pending: diff?.proposed, changed: !!diff };
 		});
 	});
-	const changedCover = computed(() => {
-		const { video } = props;
-		const revision = video.pendingRevision;
-		return !!revision && (revision.coverAssetId !== undefined && revision.coverAssetId !== video.coverAssetId || revision.image !== undefined && revision.image !== video.image);
-	});
+	const changedCover = computed(() => props.video.metadataDiff?.some(({ field }) => field === "coverAssetId" || field === "image") ?? false);
 	const wholeReason = computed(() => describeReviewReason({
 		reasonCodes: props.video.rejectReasonCodes,
 		reasonDetail: props.video.rejectReasonDetail,
@@ -36,14 +33,16 @@
 	function labelOfTag(tag: VideoReviewTag | string) {
 		if (typeof tag === "string") return tag;
 		const names = tag.tagNameList ?? [];
-		const local = names.find(group => ["zh", "zh-cn", "zh-hans"].includes(group.lang.toLowerCase()));
-		return local?.tagName.find(name => name.isDefault)?.name ?? local?.tagName[0]?.name
-			?? names.flatMap(group => group.tagName).find(name => name.isOriginalTagName)?.name
-			?? names[0]?.tagName[0]?.name ?? `#${tag.tagId}`;
+		const local = names.find(group => group.lang.toLowerCase() === "zhs")
+			?? names.find(group => ["zh", "zh-cn", "zh-hans"].includes(group.lang.toLowerCase()))
+			?? names.find(group => group.lang.toLowerCase() === "other")
+			?? names[0];
+		return local?.tagName.find(name => name.isDefault)?.name ?? local?.tagName[0]?.name ?? `#${tag.tagId}`;
 	}
 
-	function display(value?: string | (VideoReviewTag | string)[]) {
+	function display(value: VideoReviewMetadata[keyof VideoReviewMetadata]) {
 		if (Array.isArray(value)) return value.map(labelOfTag).join("、") || "—";
+		if (typeof value === "boolean") return value ? "是" : "否";
 		return value || "—";
 	}
 </script>
@@ -55,6 +54,7 @@
 				UP 主 {{ video.uploader?.userNickname || video.uploader?.username || '—' }} · UID {{ video.uploaderId ?? video.uploader?.uid ?? '—' }}
 			</NText><br />
 			<NText depth="3">上传 {{ formatReviewDate(video.uploadDate) }} · 编辑 {{ formatReviewDate(video.editDateTime) }}</NText>
+			<NText v-if="video.submittedAt" depth="3"> · 提交 {{ formatReviewDate(video.submittedAt) }}</NText>
 		</div>
 		<NAlert v-if="video.lockReason && video.isLocked" type="error" class="mb-3" title="锁定理由">{{ video.lockReason }}</NAlert>
 		<NAlert v-if="wholeReason" type="warning" class="mb-3" title="整稿打回理由">{{ wholeReason }}</NAlert>
@@ -81,11 +81,11 @@
 						<template v-if="field.changed">
 							<div class="mb-2">
 								<NTag size="small">当前</NTag>
-								<VideoReviewDescription :description="video.description" title="当前简介" />
+								<VideoReviewDescription :description="typeof field.online === 'string' ? field.online : undefined" title="当前简介" />
 							</div>
 							<div>
 								<NTag size="small" type="warning">修订</NTag>
-								<VideoReviewDescription :description="video.pendingRevision?.description" title="修订简介" />
+								<VideoReviewDescription :description="typeof field.pending === 'string' ? field.pending : undefined" title="修订简介" />
 							</div>
 						</template>
 						<VideoReviewDescription v-else :description="video.description" />

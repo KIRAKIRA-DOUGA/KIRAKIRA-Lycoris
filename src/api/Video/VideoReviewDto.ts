@@ -2,7 +2,7 @@ export type ReviewStatus = "pending" | "approved" | "rejected";
 export type AssetProcessingState = "ready" | "waiting" | "failed";
 export type AssetSlot = "current" | "pending";
 export type ReviewStance = "approve" | "reject" | "lock" | "neutral";
-export type ReviewTarget = "video" | "metadata" | `part:${string}` | `partSource:${string}`;
+export type ReviewTarget = "video" | "metadata" | `part:${string}` | `partSource:${string}` | `partTitle:${string}`;
 
 export interface VideoReviewReason {
 	reasonCodes?: string[];
@@ -27,17 +27,27 @@ export interface VideoReviewTag {
 export interface VideoReviewMetadata {
 	title?: string;
 	image?: string;
-	coverAssetId?: string;
+	coverAssetId?: string | null;
 	description?: string;
 	videoTagList?: (VideoReviewTag | string)[];
 	videoCategory?: string;
 	copyright?: string;
 	originalAuthor?: string;
 	originalLink?: string;
+	pushToFeed?: boolean;
+	ensureOriginal?: boolean;
+}
+
+export interface VideoReviewMetadataDiff {
+	field: keyof VideoReviewMetadata | "videoPartTitle";
+	current?: VideoReviewMetadata[keyof VideoReviewMetadata];
+	proposed?: VideoReviewMetadata[keyof VideoReviewMetadata];
+	partId?: string;
 }
 
 export interface VideoReviewRevision extends VideoReviewMetadata {
 	status: "pending" | "rejected";
+	submittedAt?: number;
 	reason?: VideoReviewReason;
 }
 
@@ -45,6 +55,7 @@ export interface VideoReviewPart extends RejectionFields {
 	partId: string;
 	id?: string | number;
 	videoPartTitle?: string;
+	pendingTitle?: string;
 	reviewStatus: ReviewStatus;
 	processingState?: AssetProcessingState;
 	pendingProcessingState?: AssetProcessingState;
@@ -71,6 +82,7 @@ export interface VideoReviewVideo extends VideoReviewMetadata, RejectionFields {
 	stanceCounts?: Partial<Record<ReviewStance, number>>;
 	videoPart: VideoReviewPart[];
 	pendingRevision?: VideoReviewRevision;
+	metadataDiff?: VideoReviewMetadataDiff[];
 	pendingPartCount?: number;
 	rejectedPartCount?: number;
 	permissions?: VideoReviewPermissions;
@@ -78,6 +90,7 @@ export interface VideoReviewVideo extends VideoReviewMetadata, RejectionFields {
 	hasRejectedRevision?: boolean;
 	assetState?: AssetProcessingState;
 	uploadDate?: number;
+	submittedAt?: number;
 	publishedAt?: number;
 	editDateTime?: number;
 }
@@ -108,6 +121,7 @@ export interface VideoReviewTargets {
 	targetPartIds: string[];
 	metadata: boolean;
 	partSourceIds: string[];
+	partTitleIds?: string[];
 }
 
 export interface VideoReviewDecision extends VideoReviewReason {
@@ -221,3 +235,7 @@ export type VideoReviewWrites = {
 };
 
 export type VideoReviewWrite = keyof VideoReviewWrites;
+
+export type VideoReviewWriteResult<Action extends VideoReviewWrite> =
+	Action extends "review/pool/claim" | "review/pool/renew" ? VideoReviewClaimResult :
+	Action extends "review/decide" ? Pick<VideoReviewContext, "videoId" | "reviewVersion"> : object;
