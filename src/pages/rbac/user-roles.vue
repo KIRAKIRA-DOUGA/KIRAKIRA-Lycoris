@@ -29,7 +29,7 @@
 	 */
 	async function adminFetchUserRole() {
 		const uid = inputUid.value;
-		userRolesFormModel.value = {};
+		userRolesFormModel.value = { userRoles: [] };
 		if (uid === undefined || uid === null) return;
 
 		try {
@@ -145,13 +145,13 @@
 			class="max-is-[640px]"
 		>
 			<NFormItem label="用户 UID" path="uid">
-				<NInputNumber v-model:value="userRolesFormModel.uid" placeholder="查询用户后显示" :showButton="false" :disabled="true" />
+				<NInputNumber :value="userRolesFormModel.uid ?? null" placeholder="查询用户后显示" :showButton="false" :disabled="true" />
 			</NFormItem>
 			<NFormItem label="用户名" path="username">
-				<NInput v-model:value="userRolesFormModel.username" placeholder="查询用户后显示" :disabled="true" />
+				<NInput :value="userRolesFormModel.username ?? ''" placeholder="查询用户后显示" :disabled="true" />
 			</NFormItem>
 			<NFormItem label="用户昵称" path="userNickname">
-				<NInput v-model:value="userRolesFormModel.userNickname" placeholder="查询用户后显示" :disabled="true" />
+				<NInput :value="userRolesFormModel.userNickname ?? ''" placeholder="查询用户后显示" :disabled="true" />
 			</NFormItem>
 			<NFormItem label="启用编辑">
 				<NSwitch v-model:value="isEnableEditUserRole" />
