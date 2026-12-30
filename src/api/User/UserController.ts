@@ -1,5 +1,5 @@
 import { GET, POST } from "api/tools/fetch";
-import { GetSelfUserInfoRequestDto, GetSelfUserInfoResponseDto, CheckUserTokenResponseDto, UserLogoutResponseDto, UserLoginRequestDto, UserLoginResponseDto, GetBlockedUserRequestDto } from "./UserControllerDto";
+import type { GetSelfUserInfoByUuidRequestDto, GetSelfUserInfoByUuidResponseDto, CheckUserTokenResponseDto, UserLogoutResponseDto, UserLoginRequestDto, UserLoginResponseDto, GetBlockedUserRequestDto } from "./UserControllerDto";
 
 const USER_API_URI = `${backendUri}user`;
 
@@ -14,14 +14,14 @@ export const userLogin = async (userLoginRequest: UserLoginRequestDto): Promise<
 };
 
 /**
- * 获取当前登录的用户信息，前提是 token 中包含正确的 uid 和 token，同时丰富全局变量中的用户信息
+ * 通过当前会话或 UUID 和令牌获取本人资料，并按需更新 Pinia。
  * @param getSelfUserInfoRequest 获取当前登录的用户信息的请求参数
  * @param usePinia 请求结果是否注入到 Pinia
  * @returns 用户信息
  */
-export const getSelfUserInfo = async (getSelfUserInfoRequest?: GetSelfUserInfoRequestDto, usePinia: boolean = true): Promise<GetSelfUserInfoResponseDto> => {
+export const getSelfUserInfo = async (getSelfUserInfoRequest?: GetSelfUserInfoByUuidRequestDto, usePinia: boolean = true): Promise<GetSelfUserInfoByUuidResponseDto> => {
 	// TODO: use { credentials: "include" } to allow save/read cookies from cross-origin domains. Maybe we should remove it before deployment to production env.
-	const selfUserInfo = await POST(`${USER_API_URI}/self`, getSelfUserInfoRequest, { credentials: "include" }) as GetSelfUserInfoResponseDto;
+	const selfUserInfo = await POST(`${USER_API_URI}/self`, getSelfUserInfoRequest, { credentials: "include" }) as GetSelfUserInfoByUuidResponseDto;
 	const selfUserInfoResult = selfUserInfo.result;
 	if (selfUserInfo.success && selfUserInfoResult) {
 		if (usePinia) {
