@@ -1,4 +1,4 @@
-import { GetSelfUserInfoResponseDto } from "api/User/UserControllerDto";
+import type { GetSelfUserInfoByUuidResponseDto } from "api/User/UserControllerDto";
 
 /**
  * 根据 cookie 获取用户信息，并检查一个用户是否属于传入的身份列表中的其中一个。
@@ -19,7 +19,7 @@ export async function getUserInfoAndCheckRole(roles: string[]) {
  * @param selfUserInfo 用户信息
  * @returns 检查结果
  */
-export function checkUserRole(roles: string[], selfUserInfo: GetSelfUserInfoResponseDto): boolean {
+export function checkUserRole(roles: string[], selfUserInfo: GetSelfUserInfoByUuidResponseDto): boolean {
 	if (noBackend) return true;
 	if (selfUserInfo.success && roles.some(role => !!selfUserInfo.result?.roles?.includes(role)))
 		return true;
