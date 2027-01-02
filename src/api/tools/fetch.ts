@@ -8,21 +8,21 @@ type HeadersObject = Record<string, string>;
  * @param timeout 请求超时时间（毫秒），默认：30000ms
  * @returns 请求结果
  */
-async function fetchWithTimeout(resource: RequestInfo, options: RequestInit = {}, timeout = 30000) {
+export async function fetchWithTimeout(resource: RequestInfo, options: RequestInit = {}, timeout = 30000, acceptHttpErrors = false) {
 	const controller = new AbortController();
 	const id = setTimeout(() => controller.abort(), timeout);
 
-	const response = await fetch(resource, {
-		...options,
-		signal: controller.signal,
-	});
-
-	clearTimeout(id);
-
-	if (!response.ok)
-		throw new Error(`HTTP error! Status: ${response.status}`);
-
-	return response;
+	try {
+		const response = await fetch(resource, {
+			...options,
+			signal: controller.signal,
+		});
+		if (!response.ok && !acceptHttpErrors)
+			throw new Error(`HTTP error! Status: ${response.status}`);
+		return response;
+	} finally {
+		clearTimeout(id);
+	}
 }
 
 /**

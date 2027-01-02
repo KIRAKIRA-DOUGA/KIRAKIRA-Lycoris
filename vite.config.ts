@@ -16,8 +16,9 @@ const naiveUIComponents = naiveUIJson.contributions.html["vue-components"].map(c
 export default defineConfig(({ mode }) => {
 	const isDevelopment = mode === "development";
 	return {
+		worker: { format: "es", plugins: () => [tsconfigPaths()] },
 		plugins: [
-			tsconfigPaths(),
+			tsconfigPaths({ loose: true }),
 			vueRouter({
 				dts: "./src/types/auto-router.d.ts",
 			}),

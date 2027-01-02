@@ -18,12 +18,17 @@
 		"dev-local": "cross-env VITE_BACKEND_URI=https://localhost:30000 vite --host",
 		"dev-stg-demo": "cross-env VITE_BACKEND_URI=https://stg-rosales.kirafile.com vite --host",
 		"dev-prod-demo": "cross-env VITE_BACKEND_URI=https://rosales.kirakira.moe vite --host",
-		"build": "vue-tsc -b && vite build",
+		"build": "vite build && vue-tsc -b",
+		"lint": "eslint .",
+		"typecheck": "vue-tsc -b",
 		"preview": "vite preview"
 	},
 	"dependencies": {
 		"highlight.js": "^11.11.1",
 		"lodash-es": "^4.17.21",
+		"mediabunny": "1.66.5",
+		"mitt": "3.0.1",
+		"shaka-player": "5.3.5",
 		"vue": "^3.5.13"
 	},
 	"devDependencies": {

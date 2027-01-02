@@ -395,9 +395,11 @@ export default [
 			"**/dist/*",
 			".output/*",
 			"node_modules/*",
+			".pnpm-store/**",
 			".nuxt/*",
 			"proto/*",
 			"src/types/auto-*.d.ts",
+			"public/dav1d/**",
 		],
 	},
 ];

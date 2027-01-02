@@ -46,6 +46,7 @@
 			"stores/*": ["src/stores/*"],
 			"types/*": ["src/types/*"],
 			"utils/*": ["src/utils/*"],
+			"workers/*": ["src/workers/*"],
 			"styles/*": ["src/styles/*"],
 			"api/*": ["src/api/*"],
 			"ssl/*": ["src/ssl/*"],

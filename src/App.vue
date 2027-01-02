@@ -5,6 +5,7 @@
 	import powershell from "highlight.js/lib/languages/powershell";
 	import bash from "highlight.js/lib/languages/bash";
 	import { merge } from "lodash-es";
+	import { useRouter } from "vue-router";
 
 	hljs.registerLanguage("powershell", powershell);
 	hljs.registerLanguage("bash", bash);
@@ -22,7 +23,14 @@
 	const isNarrow = ref(false);
 
 	const selfUserInfoStore = useSelfUserInfoStore();
+	const router = useRouter();
+	const themeEditor = import.meta.env.DEV ? NThemeEditor : "div";
 	if (!noBackend) getSelfUserInfo();
+
+	async function logout() {
+		const result = await userLogout();
+		if (result.success) await router.replace("/");
+	}
 
 	onMounted(() => {
 		const media = window.matchMedia("(width < 900px)");
@@ -41,7 +49,7 @@
 	>
 		<NMessageProvider>
 			<NDialogProvider>
-				<NThemeEditor>
+				<component :is="themeEditor">
 					<NFlex vertical class="gap-0 h-dvh">
 						<NLayoutHeader class="gap-2 pli-6 bs-16 flex items-center justify-between shrink-0" bordered>
 							<Logo />
@@ -59,7 +67,7 @@
 									<span>{{ selfUserInfoStore.userNickname }}</span>
 									<span class="text-slate-500">@{{ selfUserInfoStore.username }}</span>
 								</NFlex>
-								<NButton quaternary circle>
+								<NButton v-if="selfUserInfoStore.isLogined" quaternary circle aria-label="登出" @click="logout">
 									<template #icon>
 										<Icon name="logOut" />
 									</template>
@@ -93,7 +101,7 @@
 							</NLayoutContent>
 						</NLayout>
 					</NFlex>
-				</NThemeEditor>
+				</component>
 			</NDialogProvider>
 		</NMessageProvider>
 	</NConfigProvider>
