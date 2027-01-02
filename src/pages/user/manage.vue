@@ -1,5 +1,6 @@
 <script setup lang="tsx">
 	type UserList = AdminGetUserInfoResponseDto["result"];
+	type UserRow = NonNullable<UserList>[number];
 	const message = useMessage();
 
 	const isShowClearUserInfoModal = ref(false);
@@ -13,6 +14,19 @@
 	const clearTarget = ref<AdminClearUserInfoRequestDto | null>(null);
 	const enteredClearUid = ref("");
 	const isClearUidConfirmed = computed(() => clearTarget.value !== null && enteredClearUid.value === String(clearTarget.value.uid));
+	const avatarTarget = shallowRef<Pick<UserRow, "uid" | "UUID" | "avatar" | "userNickname"> | null>(null);
+	const avatarPreview = computed(() => {
+		const avatar = avatarTarget.value?.avatar;
+		// Rosales 保存图片文件名，旧版文件名还包含公开 UID。仅从相应环境的图片服务加载预览。
+		if (!avatar || !/^avatar-(?:\d+-)?[a-zA-Z0-9]+-\d+$/.test(avatar)) return;
+		const delivery = backendUri.startsWith("https://rosales.kirakira.moe/")
+			? "https://kirafile.com/cdn-cgi/imagedelivery/Gyz90amG54C4b_dtJiRpYg"
+			: "https://kirakira-image.starcitizen.rip/cdn-cgi/imagedelivery/nLUFLrrgVwzQdEx8eL5BaA";
+		return `${delivery}/${avatar}/w=112,h=112,fit=cover`;
+	});
+	const enteredAvatarUid = ref("");
+	const isAvatarUidConfirmed = computed(() => avatarTarget.value !== null && enteredAvatarUid.value === String(avatarTarget.value.uid));
+	const isRemovingAvatar = ref(false);
 	const banUid = ref<number | null>(null);
 	const enteredBanUid = ref("");
 	const confirmedBanUid = computed(() => enteredBanUid.value === String(banUid.value) ? banUid.value : null);
@@ -33,11 +47,17 @@
 	};
 	const editUserInfoData = reactive({ ...defaultEditUserInfoData });
 
-	const options = [
+	const getOptions = (row: UserRow) => [
 		{
 			label: "编辑",
 			key: "editProfile",
 			icon: () => <Icon name="edit" />,
+		},
+		{
+			label: "移除头像",
+			key: "removeAvatar",
+			icon: () => <Icon name="hideImage" />,
+			disabled: !row.avatar?.trim() || isRemovingAvatar.value,
 		},
 		{
 			label: () => <span class="text-red-500">封禁</span>,
@@ -45,10 +65,13 @@
 			icon: () => <Icon name="block" />,
 		}];
 
-	const handleSelect = (key: string, row: NonNullable<UserList>[number]) => {
+	const handleSelect = (key: string, row: UserRow) => {
 		switch (key) {
 			case "editProfile":
 				refreshEditUserInfo(row);
+				break;
+			case "removeAvatar":
+				openRemoveAvatarModal(row);
 				break;
 			case "ban":
 				openBanUserModal(row.uid);
@@ -59,7 +82,28 @@
 		}
 	};
 
-	const columns = computed<DataTableColumns<NonNullable<UserList>[number]>>(() => [
+	const userList = ref<UserList>([]);
+	// Vue 的开发警告会打印表格行。只将展示字段传入表格，操作通过闭包绑定原记录。
+	const tableRows = computed(() => (userList.value ?? []).map(row => ({
+		uid: row.uid,
+		userNickname: row.userNickname,
+		username: row.username,
+		email: row.email,
+		roles: row.roles,
+		userCreateDateTime: row.userCreateDateTime,
+		renderActions: () => (
+			<NSpace>
+				{() => [
+					<NDropdown options={getOptions(row)} trigger="click" placement="bottom-end" onSelect={(key: string) => handleSelect(key, row)}>
+						{() => <NButton strong secondary size="small" class="mie-2">{{ icon: () => <Icon name="moreHoriz" /> }}</NButton>}
+					</NDropdown>,
+					<NButton type="error" strong secondary size="small" class="mie-2" onClick={() => openClearUserInfoModal(row)}>{{ icon: () => <Icon name="delete" /> }}</NButton>,
+				]}
+			</NSpace>
+		),
+	})));
+
+	const columns = computed<DataTableColumns<typeof tableRows.value[number]>>(() => [
 		{
 			title: "UID",
 			key: "uid",
@@ -106,18 +150,10 @@
 		{
 			title: "操作",
 			key: "actions",
-			render: row => (
-				<NSpace>
-					<NDropdown options={options} trigger="click" placement="bottom-end" onSelect={(key: string) => handleSelect(key, row)}>
-						<NButton strong secondary size="small" class="mie-2">{{ icon: <Icon name="moreHoriz" /> }}</NButton>
-					</NDropdown>
-					<NButton type="error" strong secondary size="small" class="mie-2" onClick={() => openClearUserInfoModal(row)}>{{ icon: <Icon name="delete" /> }}</NButton>
-				</NSpace>
-			),
+			render: row => row.renderActions(),
 		},
 	]);
 
-	const userList = ref<UserList>([]);
 	const userListCount = ref(0);
 	const pagination = reactive({
 		page: 1,
@@ -228,6 +264,52 @@
 	}
 
 	/**
+	 * 核对并记录管理员选中的用户和当前头像。
+	 * @param row 用户列表中的目标记录。
+	 */
+	function openRemoveAvatarModal(row: UserRow) {
+		if (avatarTarget.value || isRemovingAvatar.value || !row.avatar?.trim()) return;
+		const { uid, UUID, avatar, userNickname } = row;
+		if (!Number.isSafeInteger(uid) || uid < 0 || typeof UUID !== "string" || !UUID.trim()) {
+			message.error("未能核对该用户的身份信息，请刷新列表");
+			return;
+		}
+		enteredAvatarUid.value = "";
+		avatarTarget.value = { uid, UUID, avatar, userNickname };
+	}
+
+	/**
+	 * 仅移除已确认用户的头像引用，保留其他资料和审核状态。
+	 */
+	async function removeAvatar() {
+		const target = avatarTarget.value;
+		if (!target || !isAvatarUidConfirmed.value || isRemovingAvatar.value) return;
+		const matchesTarget = (row: UserRow) => row.uid === target.uid && row.UUID === target.UUID && row.avatar === target.avatar;
+		if (!userList.value?.some(matchesTarget)) {
+			avatarTarget.value = null;
+			message.error("用户列表已变化，请重新确认要移除的头像");
+			return;
+		}
+
+		isRemovingAvatar.value = true;
+		try {
+			const result = await adminEditUserInfo({ uid: target.uid, uuid: target.UUID, userInfo: { avatar: "" } });
+			if (result.success !== true) {
+				message.error("移除头像失败，请刷新列表后重试");
+				return;
+			}
+			const row = userList.value?.find(matchesTarget);
+			if (row) row.avatar = "";
+			avatarTarget.value = null;
+			message.success(`已移除 UID ${target.uid} 的头像`);
+		} catch {
+			message.error("无法确认移除结果，请检查权限和网络后刷新列表");
+		} finally {
+			isRemovingAvatar.value = false;
+		}
+	}
+
+	/**
 	 * 清空用户信息
 	 */
 	async function clearUserInfo() {
@@ -291,7 +373,7 @@
 	/**
 	 * 刷新编辑用户信息
 	 */
-	function refreshEditUserInfo(row: NonNullable<UserList>[number]) {
+	function refreshEditUserInfo(row: UserRow) {
 		if (!Number.isSafeInteger(row.uid) || row.uid < 0 || typeof row.UUID !== "string" || !row.UUID.trim()) {
 			message.error("未能核对该用户的身份信息，请刷新列表");
 			return;
@@ -314,7 +396,7 @@
 	 * 打开清空用户信息的确认表单
 	 * @param row 选中的用户资料
 	 */
-	function openClearUserInfoModal(row: NonNullable<UserList>[number]) {
+	function openClearUserInfoModal(row: UserRow) {
 		if (!Number.isSafeInteger(row.uid) || row.uid < 0 || typeof row.UUID !== "string" || !row.UUID.trim()) {
 			message.error("未能核对该用户的身份信息，请刷新列表");
 			return;
@@ -377,6 +459,7 @@
 					<NP>操作</NP>
 					<NUl>
 						<NLi>点击编辑按钮可以编辑用户信息，保存前请核对用户的 UID</NLi>
+						<NLi>选择“移除头像”并输入用户的 UID，仅移除头像，保留其他资料和审核状态</NLi>
 						<NLi>点击封禁按钮可以封禁用户，输入用户的 UID 来确认封禁</NLi>
 						<NLi>点击删除按钮可以删除用户信息，输入用户的 UID 来确认删除</NLi>
 					</NUl>
@@ -391,7 +474,7 @@
 
 		<NDataTable
 			:columns="columns"
-			:data="userList"
+			:data="tableRows"
 			:pagination="false"
 			:bordered="false"
 			:rowKey="row => row.uid"
@@ -497,6 +580,33 @@
 					</template>
 					你确定要保存吗？
 				</NPopconfirm>
+			</template>
+		</NModal>
+
+		<NModal
+			:show="!!avatarTarget"
+			:maskClosable="false"
+			:closable="!isRemovingAvatar"
+			:closeOnEsc="!isRemovingAvatar"
+			preset="dialog"
+			type="warning"
+			title="移除用户头像"
+			@update:show="avatarTarget = null"
+		>
+			<NFlex v-if="avatarTarget" align="center" class="mlb-4">
+				<NAvatar round :size="56" :src="avatarPreview || '/assets/avatar.svg#person'" fallbackSrc="/assets/avatar.svg#person" />
+				<div class="flex-1 min-w-0 break-all">
+					<strong>{{ avatarTarget.userNickname || "未设置昵称" }}</strong>
+					<div>UID {{ avatarTarget.uid }}</div>
+				</div>
+			</NFlex>
+			<NP>仅移除头像，保留其他资料、审核状态和原始图片文件。</NP>
+			<NFormItem label="请输入该用户的 UID 以确认移除">
+				<NInput v-model:value="enteredAvatarUid" placeholder="用户 UID" :disabled="isRemovingAvatar" />
+			</NFormItem>
+			<template #action>
+				<NButton :disabled="isRemovingAvatar" @click="avatarTarget = null">取消</NButton>
+				<NButton :disabled="!isAvatarUidConfirmed" :loading="isRemovingAvatar" type="warning" @click="removeAvatar">确认移除</NButton>
 			</template>
 		</NModal>
 
